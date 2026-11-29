@@ -7,21 +7,34 @@ description: >
   unmerged branches and their PRs, find branches without a PR, "delete local
   branches which are merged into main", "what branches do I still have open",
   "prune remote-tracking refs", "which of my branches have no PR", or any
-  variation of "clean up my git branches". Deletes anything already merged into
-  the default branch with no extra commits, and asks before touching the rest.
+  variation of "clean up my git branches". Supports read-only local inventories
+  and approval-based cleanup of merged local branches and worktrees.
 ---
 
 # Git Branch and Worktree Cleanup Skill
 
-Removes branches and worktrees that are provably finished, then reports on everything that is not, so nothing in-flight is lost. Merged-and-empty refs are deleted without asking. Everything else is listed with its pull request status and requires an explicit decision.
+For local branches and worktrees, produce a read-only inventory or an approval-based cleanup plan. The later steps also cover remote branch cleanup when the user explicitly requests it.
 
-The governing rule is **evidence before deletion**: a branch is only auto-deleted when git can prove its work is already in the default branch.
+The governing rule is **evidence and approval before deletion**: verify that work reached the default branch, name every proposed deletion, and ask before changing local or remote refs.
 
 ---
 
-## Mode — Decide This First
+## Local branches and worktrees
+
+Use this route when the request concerns local branches or worktrees, including "clean up merged branches, then list what's left." It takes precedence over the remote-inclusive procedure below. Do not delete remote refs or run repository maintenance in this route.
+
+- **List only:** Run `python3 scripts/inventory.py --mode list` from this skill directory. Report every local branch, linked worktree, and matching PR. Make no changes.
+- **Cleanup:** Run `python3 scripts/inventory.py --mode plan`. Show the exact branch tips, linked worktree paths, and stale metadata proposed for deletion, and ask the user to approve that specific set. After approval, rerun the plan and compare it with what was approved. Stop or skip any item whose branch SHA, PR state, worktree path, or cleanliness changed. Remove clean approved linked worktrees with `git worktree remove`, prune approved stale metadata only if the stale set still matches, then delete approved branches. Run a fresh `--mode list` report at the end.
+
+The inventory script is read-only. It marks a branch eligible only when its exact tip is reachable from the default branch or a merged PR into that branch has the same head SHA and a reachable merge commit. Open PRs, unknown PR history, dirty worktrees, and current/default branches block cleanup. Inspect ignored files before removing a worktree; keep it if they contain user data rather than disposable caches or build output. Verify the branch SHA again immediately before deletion. `git branch -d` is appropriate when it accepts the branch; if it rejects an independently verified integrated tip, use a conditional `git update-ref -d refs/heads/<branch> <verified-sha>` after confirming the branch is no longer checked out. Never force-remove a dirty worktree or remove the worktree running this session.
+
+If GitHub is unavailable, list local state with PRs marked unavailable and leave all cleanup candidates unapproved until PR and default-branch evidence can be verified. For a large report, save the full Markdown inventory as an artifact and show a concise candidate summary in the response.
+
+## Remote-inclusive mode — Decide This First
 
 This skill answers two different kinds of request, and only one of them is allowed to delete anything. Decide which before running a single command.
+
+In cleanup mode, classify and show the complete proposed local and remote deletion set first. Ask for approval before Step 2 or any later mutation. References below to "auto-delete" mean eligible after that approval; they do not waive this gate. Revalidate approved SHAs, PR evidence, and worktree state immediately before acting.
 
 **Report mode** — the user asked a question about branches. Run Steps 0, 1, 3, and the report. Do not delete a branch, remove a worktree, prune, push a deletion, or run maintenance. Classification is read-only and produces the same table; it simply stops before acting on it.
 
