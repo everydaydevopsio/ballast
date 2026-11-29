@@ -142,6 +142,23 @@ class CleanupDecisionTests(unittest.TestCase):
         )
 
     @patch.object(inventory, "run")
+    def test_pr_limit_blocks_incomplete_cleanup_evidence(self, call):
+        call.side_effect = [
+            SimpleNamespace(
+                stdout=json.dumps(
+                    {
+                        "nameWithOwner": "owner/repo",
+                        "isFork": False,
+                        "defaultBranchRef": {"name": "main"},
+                    }
+                )
+            ),
+            SimpleNamespace(stdout=json.dumps([{}] * 1000)),
+        ]
+        with self.assertRaisesRegex(RuntimeError, "1000-PR limit"):
+            inventory.github_prs()
+
+    @patch.object(inventory, "run")
     def test_quoted_worktree_path(self, call):
         call.return_value = SimpleNamespace(
             stdout='worktree "/tmp/space\\nname"\nHEAD abc\nbranch refs/heads/feature\n',
@@ -149,6 +166,7 @@ class CleanupDecisionTests(unittest.TestCase):
         )
         self.assertEqual(inventory.worktrees()[0]["worktree"], "/tmp/space\nname")
         self.assertEqual(inventory.decode_git_path('"/tmp/\\303\\251"'), "/tmp/é")
+        self.assertEqual(inventory.decode_git_path('"/tmp/é"'), "/tmp/é")
 
 
 if __name__ == "__main__":
