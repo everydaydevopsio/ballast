@@ -7,21 +7,36 @@ description: >
   unmerged branches and their PRs, find branches without a PR, "delete local
   branches which are merged into main", "what branches do I still have open",
   "prune remote-tracking refs", "which of my branches have no PR", or any
-  variation of "clean up my git branches". Deletes anything already merged into
-  the default branch with no extra commits, and asks before touching the rest.
+  variation of "clean up my git branches". Supports read-only local inventories
+  and approval-based cleanup of merged local branches and worktrees.
 ---
 
 # Git Branch and Worktree Cleanup Skill
 
-Removes branches and worktrees that are provably finished, then reports on everything that is not, so nothing in-flight is lost. Merged-and-empty refs are deleted without asking. Everything else is listed with its pull request status and requires an explicit decision.
+For local branches and worktrees, produce a read-only inventory or an approval-based cleanup plan. The later steps also cover remote branch cleanup when the user explicitly requests it.
 
-The governing rule is **evidence before deletion**: a branch is only auto-deleted when git can prove its work is already in the default branch.
+The governing rule is **evidence and approval before deletion**: verify that work reached the default branch, name every proposed deletion, and ask before changing local or remote refs.
 
 ---
 
-## Mode — Decide This First
+## Local branches and worktrees
+
+Use this route when the request concerns local branches or worktrees, including "clean up merged branches, then list what's left." It takes precedence over the remote-inclusive procedure below. Do not delete remote refs or run repository maintenance in this route.
+
+- **List only:** Run `python3 scripts/inventory.py --mode list` from this skill directory. Report every local branch, linked worktree, and matching PR. Make no changes.
+- **Cleanup:** Run `python3 scripts/inventory.py --mode plan`. Show the exact branch tips, linked worktree paths, and stale metadata proposed for deletion, and ask the user to approve that specific set. After approval, rerun the plan and compare it with what was approved. Stop or skip any item whose branch SHA, PR state, worktree path, or cleanliness changed. Remove clean approved linked worktrees with `git worktree remove`, prune approved stale metadata only if the stale set still matches, then delete approved branches. Run a fresh `--mode list` report at the end.
+
+The inventory script is read-only. It marks a branch eligible only when its exact tip is reachable from the verified current default branch or a merged PR into that branch has the same head SHA and a reachable merge commit. It associates PRs with the local origin repository, including fork PRs. Open PRs, unknown PR history, stale default refs, dirty worktrees, and current/default branches block cleanup. Inspect ignored files before removing a worktree; keep it if they contain user data rather than disposable caches or build output. Recheck the worktree owner and branch SHA immediately before deletion, then use `git update-ref -d refs/heads/<branch> <approved-sha>` so a changed tip is preserved. Remove `branch.<name>.*` configuration only after that command succeeds. Never force-remove a dirty worktree or remove the worktree running this session.
+
+The Python helper is packaged for Claude and Codex and requires Python 3.10 or newer. If this skill is installed for Cursor, Gemini, or OpenCode without `scripts/inventory.py`, use the status/current-branch checks in Step 0 and Steps 1 and 3 below for the read-only local inventory. Do not fetch in list mode; use `git ls-remote` to compare the live default tip with the local tracking ref without changing either. For local cleanup, present the exact candidate SHAs and worktree paths for approval, revalidate them, and use the guarded local deletions in Steps 2 and 5 only. Skip remote deletion and repository maintenance. Finish with a fresh local branch, worktree, and PR inventory.
+
+If GitHub is unavailable, list local state with PRs marked unavailable and leave all cleanup candidates unapproved until PR and default-branch evidence can be verified. For a large report, save the full Markdown inventory as an artifact and show a concise candidate summary in the response.
+
+## Remote-inclusive mode — Decide This First
 
 This skill answers two different kinds of request, and only one of them is allowed to delete anything. Decide which before running a single command.
+
+In cleanup mode, classify and show the complete proposed local and remote deletion set first. Ask for approval before Step 2 or any later mutation. References below to "auto-delete" mean eligible after that approval; they do not waive this gate. Revalidate approved SHAs, PR evidence, and worktree state immediately before acting.
 
 **Report mode** — the user asked a question about branches. Run Steps 0, 1, 3, and the report. Do not delete a branch, remove a worktree, prune, push a deletion, or run maintenance. Classification is read-only and produces the same table; it simply stops before acting on it.
 
@@ -107,15 +122,13 @@ git status --porcelain
 # Current branch — never delete the branch you are standing on
 git branch --show-current
 
-# Refresh remote state. --prune deletes remote-tracking refs, so pruning is a
-# cleanup-mode action only.
-git fetch --all --tags --no-prune --no-prune-tags    # report mode
-git fetch --all --tags --prune --no-prune-tags       # cleanup mode
+# Inspect remote default tip without changing local refs or tags.
+git ls-remote "$REMOTE" "refs/heads/$DEFAULT_BRANCH"
 ```
 
-Both modes pass `--no-prune-tags`. Cleanup mode prunes remote-tracking *branches* on purpose, but tag pruning is never part of this skill's job: with `fetch.pruneTags=true` or `remote.<name>.pruneTags` already set, `--prune` would also delete local tags the remote does not have. The recovery inventory in Step 0 records branches only, so a deleted local-only release tag has no recovery path here at all.
+Skip `ls-remote` when no remote exists. Before treating any branch as integrated, compare the live SHA from `ls-remote` with `$BASE_REF`. A mismatch blocks cleanup until an approved fetch refreshes the tracking ref, followed by a fresh plan and approval of any changed deletion set. If stale remote-tracking refs should be pruned, inventory their exact names first and request approval for that set. Prune only the approved refs after rechecking their tips. Tag pruning is never part of this skill's job.
 
-In report mode, pass `--no-prune --no-prune-tags` explicitly. Merely omitting `--prune` is not enough: `fetch.prune=true` makes every fetch prune by default — and this skill recommends setting exactly that — so an informational request would silently delete remote-tracking refs. A `remote.<name>.prune` setting does the same per remote. Only the explicit negative flags override them.
+For an approved refresh, use `git fetch --all --no-prune --no-prune-tags` and rerun the plan. Explicit negative flags override `fetch.prune=true` and `remote.<name>.prune`.
 
 The cost is that a branch deleted upstream may still show a live-looking upstream. Note in the report that remote-tracking refs were not pruned and `[gone]` detection may therefore under-report.
 
