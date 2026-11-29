@@ -30,7 +30,7 @@ Use this route when the request concerns local branches or worktrees, including 
 
 The inventory script is read-only. It marks a branch eligible only when its exact tip is reachable from the verified current default branch or a merged PR into that branch has the same head SHA and a reachable merge commit. It associates PRs with the local origin repository, including fork PRs. Open PRs, unknown PR history, stale default refs, dirty worktrees, and current/default branches block cleanup. Inspect ignored files before removing a worktree; keep it if they contain user data rather than disposable caches or build output. Recheck the worktree owner and branch SHA immediately before deletion, then use `git update-ref -d refs/heads/<branch> <approved-sha>` so a changed tip is preserved. Remove `branch.<name>.*` configuration only after that command succeeds. Never force-remove a dirty worktree or remove the worktree running this session.
 
-The Python helper is packaged for Claude and Codex and requires Python 3.10 or newer. If this skill is installed for Cursor, Gemini, or OpenCode without `scripts/inventory.py`, use Steps 0, 1, and 3 below for the read-only local inventory. For local cleanup, present the exact candidate SHAs and worktree paths for approval, revalidate them, and use the guarded local deletions in Steps 2 and 5 only. Skip remote deletion and repository maintenance. Finish with a fresh local branch, worktree, and PR inventory.
+The Python helper is packaged for Claude and Codex and requires Python 3.10 or newer. If this skill is installed for Cursor, Gemini, or OpenCode without `scripts/inventory.py`, use the status/current-branch checks in Step 0 and Steps 1 and 3 below for the read-only local inventory. Do not fetch in list mode; use `git ls-remote` to compare the live default tip with the local tracking ref without changing either. For local cleanup, present the exact candidate SHAs and worktree paths for approval, revalidate them, and use the guarded local deletions in Steps 2 and 5 only. Skip remote deletion and repository maintenance. Finish with a fresh local branch, worktree, and PR inventory.
 
 If GitHub is unavailable, list local state with PRs marked unavailable and leave all cleanup candidates unapproved until PR and default-branch evidence can be verified. For a large report, save the full Markdown inventory as an artifact and show a concise candidate summary in the response.
 
@@ -124,13 +124,13 @@ git status --porcelain
 # Current branch — never delete the branch you are standing on
 git branch --show-current
 
-# Refresh remote state without changing tracking refs that were not approved.
-git fetch --all --tags --no-prune --no-prune-tags
+# Inspect remote default tip without changing local refs or tags.
+git ls-remote "$REMOTE" "refs/heads/$DEFAULT_BRANCH"
 ```
 
-Both modes pass `--no-prune --no-prune-tags`. If stale remote-tracking refs should be pruned, inventory their exact names first and request approval for that set. Prune only the approved refs after rechecking their tips. Tag pruning is never part of this skill's job: with `fetch.pruneTags=true` or `remote.<name>.pruneTags` already set, `--prune` could delete local tags the remote does not have.
+Skip `ls-remote` when no remote exists. Before treating any branch as integrated, compare the live SHA from `ls-remote` with `$BASE_REF`. A mismatch blocks cleanup until an approved fetch refreshes the tracking ref, followed by a fresh plan and approval of any changed deletion set. If stale remote-tracking refs should be pruned, inventory their exact names first and request approval for that set. Prune only the approved refs after rechecking their tips. Tag pruning is never part of this skill's job.
 
-In report mode, pass `--no-prune --no-prune-tags` explicitly. Merely omitting `--prune` is not enough: `fetch.prune=true` makes every fetch prune by default — and this skill recommends setting exactly that — so an informational request would silently delete remote-tracking refs. A `remote.<name>.prune` setting does the same per remote. Only the explicit negative flags override them.
+For an approved refresh, use `git fetch --all --no-prune --no-prune-tags` and rerun the plan. Explicit negative flags override `fetch.prune=true` and `remote.<name>.prune`.
 
 The cost is that a branch deleted upstream may still show a live-looking upstream. Note in the report that remote-tracking refs were not pruned and `[gone]` detection may therefore under-report.
 

@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 
 def run(*args, cwd=None, check=True):
@@ -47,9 +48,12 @@ def decode_git_path(value):
 
 def branches():
     output = run(
-        "git", "for-each-ref", "--format=%(refname:short)%09%(objectname)", "refs/heads"
+        "git", "for-each-ref", "--format=%(refname)%09%(objectname)", "refs/heads"
     ).stdout
-    return [line.split("\t", 1) for line in output.splitlines()]
+    return [
+        (ref.removeprefix("refs/heads/"), sha)
+        for ref, sha in (line.split("\t", 1) for line in output.splitlines())
+    ]
 
 
 def ancestor(sha, ref):
@@ -65,15 +69,19 @@ def github_prs():
             "repo",
             "view",
             "--json",
-            "nameWithOwner,defaultBranchRef,isFork,parent",
+            "url,nameWithOwner,defaultBranchRef,isFork,parent",
         ).stdout
     )
+    host = urlparse(repo["url"]).hostname
+    if not host:
+        raise RuntimeError("GitHub repository URL has no hostname")
     identity = repo["nameWithOwner"]
     if repo["isFork"]:
-        identity = repo["parent"]["nameWithOwner"]
-        default = json.loads(run("gh", "api", f"repos/{identity}").stdout)[
-            "default_branch"
-        ]
+        parent = repo["parent"]
+        identity = f"{parent['owner']['login']}/{parent['name']}"
+        default = json.loads(
+            run("gh", "api", "--hostname", host, f"repos/{identity}").stdout
+        )["default_branch"]
     else:
         default = repo["defaultBranchRef"]["name"]
     output = run(
@@ -85,7 +93,7 @@ def github_prs():
         "--limit",
         "1000",
         "--repo",
-        identity,
+        identity if host == "github.com" else f"{host}/{identity}",
         "--json",
         "number,state,headRefName,headRefOid,headRepository,baseRefName,isCrossRepository,url,mergedAt,mergeCommit",
     ).stdout
@@ -95,18 +103,32 @@ def github_prs():
             "GitHub PR inventory reached the 1000-PR limit; use paginated API before planning cleanup"
         )
     tip = json.loads(
-        run("gh", "api", f"repos/{identity}/git/ref/heads/{default}").stdout
+        run(
+            "gh", "api", "--hostname", host, f"repos/{identity}/git/ref/heads/{default}"
+        ).stdout
     )["object"]["sha"]
-    return identity, default, tip, prs
+    return qualified_repo(host, identity), default, tip, prs
+
+
+def qualified_repo(host, identity):
+    return identity.lower() if host == "github.com" else f"{host}/{identity}".lower()
 
 
 def remote_repo(remote):
     url = run("git", "remote", "get-url", remote).stdout.strip()
-    match = re.match(
-        r"(?:git@github\.com:|ssh://git@github\.com/|https://github\.com/)([^/]+/[^/]+?)(?:\.git)?/?$",
-        url,
+    match = re.match(r"(?:[^@/]+@)?([^:/]+):([^/]+/[^/]+?)(?:\.git)?/?$", url)
+    if match:
+        host, identity = match.groups()
+    else:
+        parsed = urlparse(url)
+        host, identity = parsed.hostname, parsed.path.strip("/")
+        if identity.endswith(".git"):
+            identity = identity[:-4]
+    return (
+        qualified_repo(host, identity)
+        if host and len(identity.split("/")) == 2
+        else None
     )
-    return match.group(1).lower() if match else None
 
 
 def comparison_refs(repo, default, tip):
@@ -216,6 +238,8 @@ def main():
         pr_repo = (pr.get("headRepository") or {}).get("nameWithOwner")
         if not pr_repo and not pr.get("isCrossRepository"):
             pr_repo = repo
+        if pr_repo and repo.count("/") == 2 and pr_repo.count("/") == 1:
+            pr_repo = f"{repo.split('/')[0]}/{pr_repo}"
         if head_repo and pr_repo and pr_repo.lower() == head_repo:
             by_branch.setdefault(pr["headRefName"], []).append(pr)
 

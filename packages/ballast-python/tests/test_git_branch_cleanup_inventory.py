@@ -89,6 +89,14 @@ class CleanupDecisionTests(unittest.TestCase):
             inventory.comparison_refs("everydaydevopsio/ballast", "main", "new-tip"), []
         )
 
+    @patch.object(inventory, "run")
+    def test_branch_name_is_stable_when_tag_has_same_name(self, call):
+        call.return_value = SimpleNamespace(
+            stdout="refs/heads/release\ttip\n", returncode=0
+        )
+        self.assertEqual(inventory.branches(), [("release", "tip")])
+        self.assertIn("%(refname)", call.call_args.args[2])
+
     @patch.object(inventory, "run", side_effect=FileNotFoundError("gh"))
     def test_missing_gh_is_an_os_error(self, _):
         with self.assertRaises(OSError):
@@ -121,13 +129,26 @@ class CleanupDecisionTests(unittest.TestCase):
             calls.append(args)
             if args[:3] == ("gh", "repo", "view"):
                 value = {
+                    "url": "https://github.com/fork/ballast",
                     "nameWithOwner": "fork/ballast",
                     "isFork": True,
-                    "parent": {"nameWithOwner": "upstream/ballast"},
+                    "parent": {"owner": {"login": "upstream"}, "name": "ballast"},
                 }
-            elif args == ("gh", "api", "repos/upstream/ballast"):
+            elif args == (
+                "gh",
+                "api",
+                "--hostname",
+                "github.com",
+                "repos/upstream/ballast",
+            ):
                 value = {"default_branch": "main"}
-            elif args == ("gh", "api", "repos/upstream/ballast/git/ref/heads/main"):
+            elif args == (
+                "gh",
+                "api",
+                "--hostname",
+                "github.com",
+                "repos/upstream/ballast/git/ref/heads/main",
+            ):
                 value = {"object": {"sha": "tip"}}
             else:
                 value = []
@@ -147,6 +168,7 @@ class CleanupDecisionTests(unittest.TestCase):
             SimpleNamespace(
                 stdout=json.dumps(
                     {
+                        "url": "https://github.com/owner/repo",
                         "nameWithOwner": "owner/repo",
                         "isFork": False,
                         "defaultBranchRef": {"name": "main"},
@@ -157,6 +179,16 @@ class CleanupDecisionTests(unittest.TestCase):
         ]
         with self.assertRaisesRegex(RuntimeError, "1000-PR limit"):
             inventory.github_prs()
+
+    @patch.object(inventory, "run")
+    def test_remote_url_formats(self, call):
+        for url, expected in (
+            ("git@github.com:owner/repo.git", "owner/repo"),
+            ("ssh://git@github.com:22/owner/repo.git", "owner/repo"),
+            ("https://ghe.example.com/owner/repo.git", "ghe.example.com/owner/repo"),
+        ):
+            call.return_value = SimpleNamespace(stdout=url, returncode=0)
+            self.assertEqual(inventory.remote_repo("origin"), expected)
 
     @patch.object(inventory, "run")
     def test_quoted_worktree_path(self, call):
