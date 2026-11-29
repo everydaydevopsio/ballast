@@ -26,7 +26,7 @@
     "ballast-project-maintenance",
     "git-branch-cleanup"
   ],
-  "ballastVersion": "5.23.0",
+  "ballastVersion": "5.24.0",
   "languages": [
     "typescript",
     "python",

@@ -11,7 +11,7 @@ description: >
   and approval-based cleanup of merged local branches and worktrees.
 ---
 
-<!-- Created by [Ballast](https://github.com/everydaydevopsio/ballast) v5.23.0. Do not edit this section. -->
+<!-- Created by [Ballast](https://github.com/everydaydevopsio/ballast) v5.24.0. Do not edit this section. -->
 
 # Git Branch and Worktree Cleanup Skill
 
