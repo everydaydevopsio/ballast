@@ -2,7 +2,9 @@
 """Read-only local branch/worktree inventory with GitHub PR merge evidence."""
 
 import argparse
+import ast
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -23,10 +25,24 @@ def worktrees():
         item = {}
         for line in block.splitlines():
             key, _, value = line.partition(" ")
-            item[key] = value if value else True
+            item[key] = (
+                decode_git_path(value)
+                if key == "worktree" and value.startswith('"')
+                else value
+                if value
+                else True
+            )
         if item:
             entries.append(item)
     return entries
+
+
+def decode_git_path(value):
+    decoded = ast.literal_eval(value)
+    try:
+        return decoded.encode("latin-1").decode("utf-8")
+    except UnicodeError:
+        return decoded
 
 
 def branches():
@@ -44,8 +60,22 @@ def ancestor(sha, ref):
 
 def github_prs():
     repo = json.loads(
-        run("gh", "repo", "view", "--json", "nameWithOwner,defaultBranchRef").stdout
+        run(
+            "gh",
+            "repo",
+            "view",
+            "--json",
+            "nameWithOwner,defaultBranchRef,isFork,parent",
+        ).stdout
     )
+    identity = repo["nameWithOwner"]
+    if repo["isFork"]:
+        identity = repo["parent"]["nameWithOwner"]
+        default = json.loads(run("gh", "api", f"repos/{identity}").stdout)[
+            "default_branch"
+        ]
+    else:
+        default = repo["defaultBranchRef"]["name"]
     output = run(
         "gh",
         "pr",
@@ -54,30 +84,41 @@ def github_prs():
         "all",
         "--limit",
         "1000",
+        "--repo",
+        identity,
         "--json",
-        "number,state,headRefName,headRefOid,baseRefName,isCrossRepository,url,mergedAt,mergeCommit",
+        "number,state,headRefName,headRefOid,headRepository,baseRefName,isCrossRepository,url,mergedAt,mergeCommit",
     ).stdout
     prs = json.loads(output)
     if len(prs) == 1000:
         raise RuntimeError(
             "GitHub PR inventory reached the 1000-PR limit; use paginated API before planning cleanup"
         )
-    return repo["nameWithOwner"], repo["defaultBranchRef"]["name"], prs
+    tip = json.loads(
+        run("gh", "api", f"repos/{identity}/git/ref/heads/{default}").stdout
+    )["object"]["sha"]
+    return identity, default, tip, prs
 
 
-def comparison_refs(default):
-    remotes = run("git", "remote").stdout.splitlines()
-    if remotes:
-        remote = "origin" if "origin" in remotes else remotes[0]
-        ref = f"refs/remotes/{remote}/{default}"
-    else:
-        ref = f"refs/heads/{default}"
-    return (
-        [ref]
-        if run("git", "rev-parse", "--verify", "--quiet", ref, check=False).returncode
-        == 0
-        else []
+def remote_repo(remote):
+    url = run("git", "remote", "get-url", remote).stdout.strip()
+    match = re.match(
+        r"(?:git@github\.com:|ssh://git@github\.com/|https://github\.com/)([^/]+/[^/]+?)(?:\.git)?/?$",
+        url,
     )
+    return match.group(1).lower() if match else None
+
+
+def comparison_refs(repo, default, tip):
+    remotes = run("git", "remote").stdout.splitlines()
+    for remote in remotes:
+        if remote_repo(remote) != repo.lower():
+            continue
+        ref = f"refs/remotes/{remote}/{default}"
+        result = run("git", "rev-parse", "--verify", "--quiet", ref, check=False)
+        if result.returncode == 0 and result.stdout.strip() == tip:
+            return [ref]
+    return []
 
 
 def cleanup_decision(
@@ -134,28 +175,48 @@ def main():
     tree = worktrees()
     primary = tree[0]["worktree"]
     try:
-        repo, default, prs = github_prs()
+        repo, default, default_tip, prs = github_prs()
         github_ok = True
-    except (RuntimeError, json.JSONDecodeError) as exc:
-        repo, default, prs, github_ok = "unverified", "unverified", [], False
+    except (RuntimeError, json.JSONDecodeError, OSError, KeyError) as exc:
+        repo, default, default_tip, prs, github_ok = (
+            "unverified",
+            "unverified",
+            "",
+            [],
+            False,
+        )
         print(f"GitHub unavailable: {exc}", file=sys.stderr)
-    default_refs = comparison_refs(default) if github_ok else []
+    default_refs = comparison_refs(repo, default, default_tip) if github_ok else []
+    if github_ok and not default_refs:
+        print(
+            "Default branch tracking ref is missing, stale, or belongs to another repository; fetch the matching remote and rerun before cleanup.",
+            file=sys.stderr,
+        )
     tree_dirty = {}
     for w in tree:
         if "prunable" in w:
             continue
-        status = run(
-            "git",
-            "status",
-            "--porcelain",
-            "--untracked-files=all",
-            cwd=w["worktree"],
-            check=False,
-        )
-        tree_dirty[w["worktree"]] = status.returncode != 0 or bool(status.stdout)
+        try:
+            status = run(
+                "git",
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+                cwd=w["worktree"],
+                check=False,
+            )
+            tree_dirty[w["worktree"]] = status.returncode != 0 or bool(status.stdout)
+        except OSError:
+            tree_dirty[w["worktree"]] = True
+    remotes = run("git", "remote").stdout.splitlines()
+    origin = "origin" if "origin" in remotes else (remotes[0] if remotes else None)
+    head_repo = remote_repo(origin) if origin else None
     by_branch = {}
     for pr in prs:
-        if not pr["isCrossRepository"]:
+        pr_repo = (pr.get("headRepository") or {}).get("nameWithOwner")
+        if not pr_repo and not pr.get("isCrossRepository"):
+            pr_repo = repo
+        if head_repo and pr_repo and pr_repo.lower() == head_repo:
             by_branch.setdefault(pr["headRefName"], []).append(pr)
 
     records = []
@@ -174,7 +235,7 @@ def main():
             dirty,
             related,
             default_refs,
-            github_ok,
+            github_ok and bool(default_refs) and bool(head_repo),
             primary,
         )
         records.append((name, sha, linked, dirty, related, eligible, reason))

@@ -1,6 +1,6 @@
 # `git-branch-cleanup`
 
-The `git-branch-cleanup` skill cleans up local branches, remote branches, and git worktrees. It deletes what git can prove is already merged into the default branch and reports everything else with its pull request status instead of guessing.
+The `git-branch-cleanup` skill lists local branches, worktrees, and associated GitHub pull requests. It can also plan cleanup of merged branches and worktrees. Cleanup requires approval of the exact branch tips and worktree paths before deletion.
 
 ## Install It
 
@@ -12,30 +12,19 @@ ballast-go install --target claude --skill git-branch-cleanup
 ballast install --target opencode --skill git-branch-cleanup --yes
 ```
 
-## What It Does
+## Local inventory and cleanup
 
-Without asking:
+- **List only:** report every local branch, linked worktree, and matching PR without changing refs or worktrees.
+- **Cleanup:** verify the current GitHub default branch tip, list exact eligible branch SHAs and worktree paths, and ask for approval. Recheck the evidence and paths immediately before each deletion. A changed tip, open PR, dirty worktree, or missing GitHub evidence blocks cleanup.
+- Branches qualify when their exact tip is reachable from the verified default branch, or their exact head SHA belongs to a merged PR whose merge commit is reachable from that branch. Fork PRs are matched to the local origin repository.
+- After approved cleanup, run a fresh list of the branches and PRs that remain.
 
-- Deletes local branches that are ancestors of the default branch.
-- Deletes squash-merged and rebase-merged branches, confirmed with `git cherry` plus a merged pull request. These look unmerged to `git branch --merged`, which is why they accumulate.
-- Prunes remote-tracking refs for branches deleted upstream, and prunes worktree metadata for directories that no longer exist.
-- Removes clean worktrees whose branch is already merged.
+Claude and Codex installations include the read-only Python inventory helper, which requires Python 3.10 or newer. Other agent targets use the skill's manual Git and GitHub steps.
 
-After asking, in one batch:
+## Remote cleanup
 
-- Unmerged branches, branches whose upstream is `[gone]`, and branches whose pull request was closed without merging.
-- Worktrees holding uncommitted changes, unmerged branches, or a lock.
-- Remote branch deletion, which is handled as its own confirmed phase and never touches protected branches or branches backing an open pull request.
-
-## What It Reports
-
-- Every unmerged branch with commits ahead, age, pull request number and state, check status, and review decision.
-- Branches with **no pull request at all**, excluding the default branch and configured long-lived branches. This is the skill's main signal: an unmerged branch with no pull request is untracked work.
-- Branches with unpushed commits that exist only on the local machine.
-- Git hygiene recommendations, including enabling `delete_branch_on_merge` and `fetch.prune` so most of this cleanup stops being necessary.
-
-Every automatic deletion is reported with its SHA so it can be restored with `git branch <name> <sha>`.
+When explicitly requested, the skill also inventories remote branches and tracking refs. It asks for approval of the complete deletion set before changing them. It does not prune tracking refs or tags during its read-only preflight.
 
 ## Requirements
 
-`git` is required. `gh` is optional — without it the skill runs every git step and reports pull request columns as unknown, rather than skipping the cleanup.
+`git` is required. Without `gh` or current default-branch evidence, the local inventory still works, but PR status is unavailable and no local cleanup is eligible.
