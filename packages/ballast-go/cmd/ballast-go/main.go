@@ -32,7 +32,7 @@ var (
 var isStdinInteractiveFunc = isStdinInteractive
 
 var (
-	commonAgents   = []string{"local-dev", "docs", "cicd", "observability", "publishing", "git-hooks", "tasks", "plan-lifecycle", "spec-kit", "testing-process", "core"}
+	commonAgents   = []string{"local-dev", "docs", "cicd", "observability", "publishing", "git-hooks", "tasks", "plan-lifecycle", "spec-kit", "testing-process", "sdlc-tools", "core"}
 	languageAgents = []string{"linting", "logging", "testing"}
 	commonSkills   = []string{
 		"owasp-security-scan",
@@ -104,6 +104,10 @@ func withImplicitAgents(agents []string) []string {
 	}
 	if contains(resolved, "testing") && !contains(resolved, "testing-process") {
 		resolved = append(resolved, "testing-process")
+	}
+	// Every Ballast-managed repository gets the SDLC tool guidance.
+	if len(resolved) > 0 && !contains(resolved, "sdlc-tools") {
+		resolved = append(resolved, "sdlc-tools")
 	}
 	return resolved
 }
@@ -1554,6 +1558,7 @@ func repositoryFactsSection() []string {
 		"- Canonical config files: `<paths agents should read before falling back to discovery>`",
 		"- Primary CI workflows: `<workflow filenames>`",
 		"- Primary release/publish workflows: `<workflow filenames>`",
+		"- Deployment owner and promotion target: `<team, GitOps repository, and environments, or none>`",
 		"- Preferred build/test/lint/format/coverage commands: `<commands>`",
 		"- Coverage threshold: `<value>`",
 		"- Generated or protected paths agents should avoid editing directly: `<paths>`",

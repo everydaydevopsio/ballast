@@ -2865,6 +2865,7 @@ func discoverRepositoryFactsSection(root string) []string {
 		fmt.Sprintf("- Canonical config files: `%s`", withPlaceholder(configFiles, "paths agents should read before falling back to discovery")),
 		fmt.Sprintf("- Primary CI workflows: `%s`", withPlaceholder(ciWorkflows, "workflow filenames")),
 		fmt.Sprintf("- Primary release/publish workflows: `%s`", withPlaceholder(releaseWorkflows, "workflow filenames")),
+		"- Deployment owner and promotion target: `<team, GitOps repository, and environments, or none>`",
 		fmt.Sprintf("- Preferred build/test/lint/format/coverage commands: `%s`", withPlaceholder(preferredCommands, "commands")),
 		fmt.Sprintf("- Coverage threshold: `%s`", withPlaceholder(coverageThreshold, "value")),
 		fmt.Sprintf("- Generated or protected paths agents should avoid editing directly: `%s`", withPlaceholder(generatedPaths, "paths")),
@@ -3401,6 +3402,12 @@ func resolveMonorepoPlan(root string, args []string) (*monorepoPlan, error) {
 	}
 	for _, removedLanguage := range removeLanguages {
 		delete(configToSave.Tools, removedLanguage)
+	}
+	// Every Ballast-managed repository gets the SDLC tool guidance. Persist it
+	// here so the common pass installs it and stale-rule cleanup keeps it; the
+	// backends add it the same way for single-language installs.
+	if len(configToSave.Agents) > 0 && !slices.Contains(configToSave.Agents, "sdlc-tools") {
+		configToSave.Agents = append(configToSave.Agents, "sdlc-tools")
 	}
 	commonSelection := filterAgents(configToSave.Agents, commonAgentIDs())
 	languageSelection := filterAgents(configToSave.Agents, languageAgentIDs())

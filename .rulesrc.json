@@ -14,7 +14,8 @@
     "testing-process",
     "linting",
     "logging",
-    "testing"
+    "testing",
+    "sdlc-tools"
   ],
   "skills": [
     "owasp-security-scan",

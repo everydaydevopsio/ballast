@@ -96,6 +96,23 @@ Example `~/.claude/settings.json` entry:
 - When closing a PR, ensure any remaining work has a corresponding issue in **{{taskSystem}}** — do not leave it only in `tasks/todo.md`.
 - Reference issue IDs in commit messages and PR descriptions so work is traceable.
 
+## Ticket Lifecycle
+
+Repository instructions supply tracker-specific identifiers, such as an owner's account ID or the project key.
+
+{{BALLAST_IF_TASK_SYSTEM:github}}
+- **Intake:** assign the issue before starting work (`gh issue edit <n> --add-assignee <login>`) and name the branch `issue-<n>-<slug>`.
+- **Closure:** use `Fixes #<n>` in the PR only when the merged change meets the acceptance criteria; otherwise leave the issue open with a status comment.
+{{BALLAST_END_IF_TASK_SYSTEM}}
+{{BALLAST_IF_TASK_SYSTEM:linear}}
+- **Intake:** assign the issue and move it to In Progress before starting work. Use Linear's suggested branch name so the PR links automatically.
+- **Closure:** move the issue to Done only on verified evidence. If the GitHub integration transitions it on merge, confirm the state matches what actually shipped.
+{{BALLAST_END_IF_TASK_SYSTEM}}
+{{BALLAST_IF_TASK_SYSTEM:jira}}
+- **Intake:** assign the issue and transition it to In Progress before starting work. Put the issue key (`<KEY>-<n>`) in the branch name, commits, and PR title.
+- **Closure:** transition the issue to Done only on verified evidence; never close it from a completion claim alone.
+{{BALLAST_END_IF_TASK_SYSTEM}}
+
 ## Important Notes
 
 - `tasks/todo.md` is a branch-local task artifact, not a substitute for durable issue tracking (see the `tasks/todo.md` rule).

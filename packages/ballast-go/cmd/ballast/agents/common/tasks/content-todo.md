@@ -1,4 +1,4 @@
-Keep `tasks/todo.md` aligned with the structured execution template, and make sure outstanding work is resolved or promoted before a PR is completed.
+Keep `tasks/todo.md` aligned with the structured execution template, and consolidate outstanding work into the configured task system during the PR, then delete the file before merge.
 
 ## What `tasks/todo.md` Is For
 
@@ -99,7 +99,7 @@ Use this strict issue output format when presenting work that needs a decision o
 ```markdown
 ### Issue #N: <Short Description>
 
-**Severity:** <Critical|High|Medium|Low>
+**Severity:** <High|Medium|Low>
 **User Impact:** <who is affected and how>
 **Likelihood:** <High|Medium|Low>
 **Time Sensitivity:** <Immediate|This sprint|Backlog>
@@ -132,19 +132,20 @@ Explain why Option A is best based on correctness, risk, testability, and mainte
 Proceed with: A (recommended), B, C, or alternate direction?
 ```
 
-## Before Creating a PR
+## PR Consolidation and Cleanup
 
-When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items, unresolved acceptance criteria, missing test evidence, and unfinished outcome notes.
+`tasks/todo.md` lives for one branch. Consolidate it during the PR, once review fixes have landed, and before merge:
 
-Do not proceed with the PR until each remaining item has been triaged:
+1. Check it for unchecked execution items, unresolved acceptance criteria, missing test evidence, and unfinished outcome notes.
+2. Triage each remaining item: resolve it now; promote it to the configured task system and list the issue link in the PR description; or remove it only if it is no longer relevant.
+3. Carry the outcome evidence that matters into the PR description.
+4. Delete `tasks/todo.md` in the branch's final commit so it never reaches the default branch.
 
-1. Resolve it now.
-2. Promote it to the configured task system and record the issue link.
-3. Remove it only if it is no longer relevant.
+Do not merge while any item is untriaged.
 
 ## Important Notes
 
 - `tasks/todo.md` is intentionally lowercase.
-- `tasks/todo.md` may merge into `main` as the record of branch work.
-- Items promoted to tracked issues should include the issue URL before the PR is merged.
+- `tasks/todo.md` does not merge into the default branch; the PR description and linked issues are the durable record.
+- Items promoted to tracked issues must have their issue URLs in the PR description before the PR is merged.
 - Keep entries short and actionable; move durable design history to the governing PRD, ADR, or issue.

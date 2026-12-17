@@ -81,8 +81,9 @@ Create or update `tasks/todo.md` per the [tasks guide](agents/tasks.md): scope a
 constraints, acceptance criteria, execution checklist, test strategy with
 requirement-to-test mapping, rollback strategy, and outcome with command evidence.
 
-It is branch-local. Before opening a PR, every unchecked item is resolved, promoted to a
-GitHub Issue with the link recorded, or removed as no longer relevant.
+It is branch-local. During the PR, every unchecked item is resolved, promoted to the
+configured task system with the link recorded in the PR description, or removed as no
+longer relevant. The file is then deleted before merge.
 
 ### 5. Plan the implementation, and graduate decisions
 

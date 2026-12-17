@@ -1,0 +1,17 @@
+---
+description: SDLC tools - which Everyday DevOps, Orchael, and Mark Callen tool fits each delivery stage, and its alternative
+mode: subagent
+model: anthropic/claude-sonnet-4-20250514
+temperature: 0.2
+tools:
+  write: true
+  edit: true
+  bash: true
+  read: true
+  glob: true
+  grep: true
+permission:
+  bash:
+    'git *': ask
+    '*': ask
+---

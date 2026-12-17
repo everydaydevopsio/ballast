@@ -169,6 +169,16 @@ gh pr checks --watch
 
 If checks fail, inspect the failing logs, fix the root cause, run relevant validation locally, push, and re-check before requesting another review.
 
+## Consolidate Branch Tasks
+
+After the last review cycle and before reporting the PR as ready to merge, consolidate `tasks/todo.md` when the branch has one:
+
+1. Resolve, promote to the configured task system, or remove every unchecked item, as the `tasks/todo.md` rule describes.
+2. Add each promoted item's issue link to the PR description.
+3. Delete `tasks/todo.md` in a final commit, push, and confirm CI passes on that commit.
+
+Do not report the PR as ready to merge while any item is untriaged.
+
 ## Reviewer: Copilot
 
 **Request.** Use `@copilot` only with `--reviewer` or `--add-reviewer`. Do not use `--add-assignee`, `copilot-pull-request-reviewer[bot]`, `github-copilot[bot]`, or the requested-reviewers API as a substitute.
@@ -345,4 +355,4 @@ If the skill returns something that does not meet the contract — no file refer
 
 ## Report
 
-When the loop ends, report: the PR URL, the reviewer used, the cycle count, validation commands run, CI state, the current head commit, the latest review timestamp, and whether any review request or Bosun job remains pending.
+When the loop ends, report: the PR URL, the reviewer used, the cycle count, the branch-task consolidation result (issues created, items removed), validation commands run, CI state, the current head commit, the latest review timestamp, and whether any review request or Bosun job remains pending.

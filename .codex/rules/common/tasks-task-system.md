@@ -1,4 +1,4 @@
-<!-- ballast:rule id="typescript/tasks/task-system" version="5.24.0" checksum="b5e28c7a7ad4dec27e7f0b132541bfd21bc19e15ced4824db3e5dc51461d61cf" -->
+<!-- ballast:rule id="typescript/tasks/task-system" version="5.24.0" checksum="c39cf7941cd606dfe4f7f3c63433b95d021d20bfa98a7bae65705f4be31bc9b6" -->
 # Task System Integration
 
 Use the configured task system for durable work items. Check and configure the task system MCP server when asked and when a non-`none` task system is configured.
@@ -31,6 +31,13 @@ When the user asks to set up, check, or configure their task system MCP: check w
 - When starting a new piece of work, check **GitHub** first for an existing issue to link against.
 - When closing a PR, ensure any remaining work has a corresponding issue in **GitHub** — do not leave it only in `tasks/todo.md`.
 - Reference issue IDs in commit messages and PR descriptions so work is traceable.
+
+## Ticket Lifecycle
+
+Repository instructions supply tracker-specific identifiers, such as an owner's account ID or the project key.
+
+- **Intake:** assign the issue before starting work (`gh issue edit <n> --add-assignee <login>`) and name the branch `issue-<n>-<slug>`.
+- **Closure:** use `Fixes #<n>` in the PR only when the merged change meets the acceptance criteria; otherwise leave the issue open with a status comment.
 
 ## Important Notes
 

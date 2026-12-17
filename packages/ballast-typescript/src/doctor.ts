@@ -259,6 +259,10 @@ function withImplicitAgents(agents: string[]): string[] {
   if (next.includes('linting') && !next.includes('git-hooks')) {
     next.push('git-hooks');
   }
+  // Mirrors install: every Ballast-managed repository gets sdlc-tools.
+  if (next.length > 0 && !next.includes('sdlc-tools')) {
+    next.push('sdlc-tools');
+  }
   return next;
 }
 

@@ -3805,7 +3805,7 @@ func TestResolveMonorepoPlanSkillOnlyInstallPreservesConfigAgents(t *testing.T) 
 			t.Fatalf("expected language invocation to omit skill flags, got %q", got)
 		}
 	}
-	if !reflect.DeepEqual(plan.Config.Agents, []string{"local-dev", "linting"}) {
+	if !reflect.DeepEqual(plan.Config.Agents, []string{"local-dev", "linting", "sdlc-tools"}) {
 		t.Fatalf("expected saved config to preserve existing agents, got %#v", plan.Config.Agents)
 	}
 	if !reflect.DeepEqual(plan.Config.Skills, []string{"owasp-security-scan", "ballast-audit"}) {
@@ -4077,7 +4077,7 @@ func TestResolveMonorepoPlanRemoveLanguageCleanupOnly(t *testing.T) {
 	if got := plan.Config.Tools["typescript"]; !reflect.DeepEqual(got, []string{"pnpm", "corepack"}) {
 		t.Fatalf("expected typescript tools to remain, got %#v", plan.Config.Tools)
 	}
-	if !reflect.DeepEqual(plan.Common, []string{"local-dev"}) {
+	if !reflect.DeepEqual(plan.Common, []string{"local-dev", "sdlc-tools"}) {
 		t.Fatalf("expected cleanup-only plan to keep common rule selection, got %#v", plan.Common)
 	}
 	if !reflect.DeepEqual(plan.Language, []string{"linting"}) {
@@ -8209,4 +8209,12 @@ func ballastContent(t *testing.T, root string) {
 	mustWriteFile(t, filepath.Join(root, "agents", "linting", "content.md"), "agent\n")
 	mustWriteFile(t, filepath.Join(root, "skills", "example", "SKILL.md"), "skill\n")
 	mustWriteFile(t, filepath.Join(root, "packages", "ballast-typescript", "bin", "ballast.js"), "#!/usr/bin/env node\n")
+}
+
+func TestDiscoverRepositoryFactsSectionIncludesDeploymentOwner(t *testing.T) {
+	section := strings.Join(discoverRepositoryFactsSection(t.TempDir()), "\n")
+	want := "- Deployment owner and promotion target: `<team, GitOps repository, and environments, or none>`"
+	if !strings.Contains(section, want) {
+		t.Fatalf("expected repository facts to include %q, got:\n%s", want, section)
+	}
 }

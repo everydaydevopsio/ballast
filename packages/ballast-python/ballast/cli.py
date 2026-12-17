@@ -29,6 +29,7 @@ COMMON_AGENTS = [
     "plan-lifecycle",
     "spec-kit",
     "testing-process",
+    "sdlc-tools",
     "core",
 ]
 LANGUAGE_AGENTS = ["linting", "logging", "testing"]
@@ -104,6 +105,9 @@ def with_implicit_agents(agents: list[str]) -> list[str]:
         resolved.append("git-hooks")
     if "testing" in resolved and "testing-process" not in resolved:
         resolved.append("testing-process")
+    # Every Ballast-managed repository gets the SDLC tool guidance.
+    if resolved and "sdlc-tools" not in resolved:
+        resolved.append("sdlc-tools")
     return resolved
 
 
@@ -2037,6 +2041,7 @@ def repository_facts_section() -> list[str]:
         "- Canonical config files: `<paths agents should read before falling back to discovery>`",
         "- Primary CI workflows: `<workflow filenames>`",
         "- Primary release/publish workflows: `<workflow filenames>`",
+        "- Deployment owner and promotion target: `<team, GitOps repository, and environments, or none>`",
         "- Preferred build/test/lint/format/coverage commands: `<commands>`",
         "- Coverage threshold: `<value>`",
         "- Generated or protected paths agents should avoid editing directly: `<paths>`",

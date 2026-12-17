@@ -107,6 +107,7 @@ func TestListAgentsIncludesAllRegistryAgents(t *testing.T) {
 		"plan-lifecycle",
 		"spec-kit",
 		"testing-process",
+		"sdlc-tools",
 		"core",
 		"linting",
 		"logging",
@@ -582,7 +583,7 @@ func TestInstallSupportsPublishingAgent(t *testing.T) {
 	if len(result.errors) > 0 {
 		t.Fatalf("unexpected install errors: %+v", result.errors)
 	}
-	if !slices.Equal(result.installed, []string{"publishing"}) {
+	if !slices.Equal(result.installed, []string{"publishing", "sdlc-tools"}) {
 		t.Fatalf("expected publishing install, got %+v", result.installed)
 	}
 	for _, file := range []string{
@@ -608,7 +609,7 @@ func TestInstallSupportsDocsAgent(t *testing.T) {
 	if len(result.errors) > 0 {
 		t.Fatalf("unexpected install errors: %+v", result.errors)
 	}
-	if !slices.Equal(result.installed, []string{"docs"}) {
+	if !slices.Equal(result.installed, []string{"docs", "sdlc-tools"}) {
 		t.Fatalf("expected docs install, got %+v", result.installed)
 	}
 
@@ -639,7 +640,7 @@ func TestInstallSupportsDocsAgentForOpenCodeWithFrontmatter(t *testing.T) {
 	if len(result.errors) > 0 {
 		t.Fatalf("unexpected install errors: %+v", result.errors)
 	}
-	if !slices.Equal(result.installed, []string{"docs"}) {
+	if !slices.Equal(result.installed, []string{"docs", "sdlc-tools"}) {
 		t.Fatalf("expected docs install, got %+v", result.installed)
 	}
 

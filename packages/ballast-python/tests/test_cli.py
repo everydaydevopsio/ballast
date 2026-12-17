@@ -1720,7 +1720,7 @@ class PatchInstallTests(unittest.TestCase):
                 resolved,
                 (
                     ["cursor", "claude"],
-                    ["linting", "git-hooks"],
+                    ["linting", "git-hooks", "sdlc-tools"],
                     ["owasp-security-scan"],
                     "",
                     "",
