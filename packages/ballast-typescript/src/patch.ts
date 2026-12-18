@@ -138,12 +138,21 @@ function parseMarkdownBody(content: string): ParsedMarkdownBody {
 }
 
 // Exact lines Ballast once generated whose policy has since changed. A
-// user-edited rule keeps its own sections through the merge, so these legacy
-// lines are rewritten in place; any line the user added is left alone.
+// user-edited rule keeps its own text through the merge, so these legacy lines
+// (frontmatter included) are rewritten in place; any line the user added is
+// left alone.
 const SUPERSEDED_RULE_LINES: ReadonlyArray<readonly [string, string]> = [
   [
     'Keep `tasks/todo.md` aligned with the structured execution template, and make sure outstanding work is resolved or promoted before a PR is completed.',
     'Keep `tasks/todo.md` aligned with the structured execution template, and consolidate outstanding work into the configured task system during the PR, then delete the file before merge.'
+  ],
+  [
+    'Manage `tasks/todo.md` during branch work. Triage all unchecked items before creating a PR.',
+    'Manage `tasks/todo.md` during branch work. Consolidate unchecked items into the task system during the PR, then delete the file before merge.'
+  ],
+  [
+    '- **Branch TODO triage**: track branch work in `tasks/todo.md`; before creating a PR, resolve, promote (to the configured task system), or remove every unchecked item.',
+    '- **Branch TODO consolidation**: track branch work in `tasks/todo.md`, one per branch; during the PR, resolve, promote (to the configured task system), or remove every unchecked item, then delete the file before merge.'
   ],
   [
     '**Severity:** <Critical|High|Medium|Low>',
@@ -156,21 +165,48 @@ const SUPERSEDED_RULE_LINES: ReadonlyArray<readonly [string, string]> = [
   [
     '- Items promoted to tracked issues should include the issue URL before the PR is merged.',
     '- Items promoted to tracked issues must have their issue URLs in the PR description before the PR is merged.'
+  ],
+  [
+    "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR'",
+    "description: 'Branch-local TODO tracking - manage tasks/todo.md and consolidate it during the PR'"
+  ],
+  [
+    'description: Branch-local TODO tracking - manage tasks/todo.md and triage before PR',
+    'description: Branch-local TODO tracking - manage tasks/todo.md and consolidate it during the PR'
   ]
 ];
 
-// Ballast-generated sections that canonical output no longer carries, keyed
-// by heading and a line of the generated body, so a user-authored section
-// that merely reuses the heading is preserved.
-const SUPERSEDED_SECTIONS: ReadonlyArray<readonly [string, string]> = [
-  [
-    '## Repository Tool Policy',
-    'Check `.rulesrc.json` `tools` before adding, installing, or running language tooling.'
-  ],
-  [
-    '## Before Creating a PR',
-    'When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items'
-  ]
+interface SupersededSection {
+  heading: string;
+  // A line of the generated body; a user-authored section that merely reuses
+  // the heading is preserved.
+  signature: string;
+  // Generated lines to strip. Lines a team added survive and move into
+  // carryTo. Without legacyLines the whole section is dropped.
+  legacyLines?: readonly string[];
+  carryTo?: string;
+}
+
+// Ballast-generated sections that canonical output no longer carries.
+const SUPERSEDED_SECTIONS: readonly SupersededSection[] = [
+  {
+    heading: '## Repository Tool Policy',
+    signature:
+      'Check `.rulesrc.json` `tools` before adding, installing, or running language tooling.'
+  },
+  {
+    heading: '## Before Creating a PR',
+    signature:
+      'When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items',
+    legacyLines: [
+      'When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items, unresolved acceptance criteria, missing test evidence, and unfinished outcome notes.',
+      'Do not proceed with the PR until each remaining item has been triaged:',
+      '1. Resolve it now.',
+      '2. Promote it to the configured task system and record the issue link.',
+      '3. Remove it only if it is no longer relevant.'
+    ],
+    carryTo: '## PR Consolidation and Cleanup'
+  }
 ];
 
 function replaceSupersededLines(text: string): string {
@@ -183,18 +219,34 @@ function replaceSupersededLines(text: string): string {
     .join('\n');
 }
 
-function isSupersededSection(section: MarkdownSection): boolean {
-  return SUPERSEDED_SECTIONS.some(
-    ([heading, signature]) =>
-      section.heading === heading && section.text.includes(signature)
+// Returns null when the section is not a superseded Ballast section;
+// otherwise the team-added text left after stripping generated lines (empty
+// when there is none) and where to carry it.
+function supersededRemnant(
+  section: MarkdownSection
+): { remnant: string; carryTo?: string } | null {
+  const rule = SUPERSEDED_SECTIONS.find(
+    (candidate) =>
+      section.heading === candidate.heading &&
+      section.text.includes(candidate.signature)
   );
+  if (!rule) return null;
+  if (!rule.legacyLines) return { remnant: '' };
+  const legacy = new Set(rule.legacyLines);
+  const remnant = section.text
+    .split('\n')
+    .slice(1)
+    .filter((line) => !legacy.has(line.trimEnd()))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return { remnant, carryTo: rule.carryTo };
 }
 
 function mergeMarkdownBodies(existing: string, canonical: string): string {
   if (!existing.trim()) {
     return canonical.trimEnd() + '\n';
   }
-  existing = replaceSupersededLines(normalizeLineEndings(existing));
 
   const existingParsed = parseMarkdownBody(existing);
   const canonicalParsed = parseMarkdownBody(canonical);
@@ -205,6 +257,31 @@ function mergeMarkdownBodies(existing: string, canonical: string): string {
     existingParsed.sections.map((section) => [section.heading, section.text])
   );
 
+  // Drop stale Ballast-generated sections instead of preserving them like
+  // user-authored ones, but carry any team additions into the replacement.
+  const carried = new Map<string, string[]>();
+  const trailing: string[] = [];
+  for (const section of existingParsed.sections) {
+    if (canonicalHeadings.has(section.heading)) {
+      continue;
+    }
+    const superseded = supersededRemnant(section);
+    if (!superseded) {
+      trailing.push(section.text);
+      continue;
+    }
+    if (!superseded.remnant) {
+      continue;
+    }
+    if (superseded.carryTo && canonicalHeadings.has(superseded.carryTo)) {
+      const list = carried.get(superseded.carryTo) ?? [];
+      list.push(superseded.remnant);
+      carried.set(superseded.carryTo, list);
+    } else {
+      trailing.push(`${section.heading}\n\n${superseded.remnant}`);
+    }
+  }
+
   const parts: string[] = [];
   const intro = existingParsed.intro || canonicalParsed.intro;
   if (intro) {
@@ -212,22 +289,12 @@ function mergeMarkdownBodies(existing: string, canonical: string): string {
   }
 
   for (const section of canonicalParsed.sections) {
-    parts.push(existingByHeading.get(section.heading) ?? section.text);
+    const text = existingByHeading.get(section.heading) ?? section.text;
+    const extra = carried.get(section.heading);
+    parts.push(extra ? [text, ...extra].join('\n\n') : text);
   }
 
-  for (const section of existingParsed.sections) {
-    if (canonicalHeadings.has(section.heading)) {
-      continue;
-    }
-    // Drop stale Ballast-generated sections instead of preserving them like
-    // user-authored ones (for example the tool policy, which moved to the
-    // target manifest, and the pre-consolidation PR checklist).
-    if (isSupersededSection(section)) {
-      continue;
-    }
-    parts.push(section.text);
-  }
-
+  parts.push(...trailing);
   return parts.join('\n\n').trimEnd() + '\n';
 }
 
@@ -248,6 +315,7 @@ export function patchRuleContent(
   if (verifyRuleChecksum(normalizeLineEndings(existing))) {
     return canonical;
   }
+  existing = replaceSupersededLines(normalizeLineEndings(existing));
 
   switch (target) {
     case 'cursor':

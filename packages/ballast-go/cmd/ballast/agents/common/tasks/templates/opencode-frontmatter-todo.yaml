@@ -1,5 +1,5 @@
 ---
-description: Branch-local TODO tracking - manage tasks/todo.md and triage before PR
+description: Branch-local TODO tracking - manage tasks/todo.md and consolidate it during the PR
 mode: subagent
 model: anthropic/claude-sonnet-4-20250514
 temperature: 0.2

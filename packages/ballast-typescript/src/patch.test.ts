@@ -1,3 +1,5 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import { buildContent } from './build';
 import { patchCodexAgentsMd, patchRuleContent } from './patch';
 
@@ -94,45 +96,104 @@ Body.
       expect(merged).toContain('## Keep');
     });
 
-    test('migrates a user-edited legacy todo rule to the consolidation policy', () => {
-      const legacy = `Keep \`tasks/todo.md\` aligned with the structured execution template, and make sure outstanding work is resolved or promoted before a PR is completed.
+    describe('legacy tasks/todo migration', () => {
+      const legacyTodo = fs.readFileSync(
+        path.resolve(
+          __dirname,
+          '..',
+          '..',
+          '..',
+          'testdata',
+          'legacy-rules',
+          'tasks-todo-claude.md'
+        ),
+        'utf8'
+      );
+      const canonicalTodo = buildContent(
+        'tasks',
+        'claude',
+        'todo',
+        'typescript'
+      );
 
-## Issue Format
+      test('rewrites legacy policy and carries team text into the replacement', () => {
+        const merged = patchRuleContent(legacyTodo, canonicalTodo, 'claude');
+        for (const stale of [
+          '## Before Creating a PR',
+          'Do not proceed with the PR until',
+          'Triage all unchecked items before creating a PR',
+          'may merge into `main`',
+          'should include the issue URL',
+          '<Critical|High|Medium|Low>',
+          'resolved or promoted before a PR is completed'
+        ]) {
+          expect(merged).not.toContain(stale);
+        }
+        for (const kept of [
+          '- `tasks/todo.md` does not merge into the default branch',
+          '- Team bullet: tag the platform channel on promoted items.',
+          'Keep this team section.'
+        ]) {
+          expect(merged).toContain(kept);
+        }
+        const carried = merged.indexOf(
+          'Team requirement: link the design review in the PR description.'
+        );
+        expect(carried).toBeGreaterThan(
+          merged.indexOf('## PR Consolidation and Cleanup')
+        );
+        expect(carried).toBeLessThan(merged.indexOf('## Important Notes'));
+      });
 
-**Severity:** <Critical|High|Medium|Low>
+      test('drops the legacy checklist section when it holds no team text', () => {
+        const untouched = legacyTodo.replace(
+          '\nTeam requirement: link the design review in the PR description.\n',
+          ''
+        );
+        const merged = patchRuleContent(untouched, canonicalTodo, 'claude');
+        expect(merged).not.toContain('## Before Creating a PR');
+        expect(merged).not.toContain('Team requirement');
+      });
 
-## Before Creating a PR
+      test('rewrites the legacy core invariant in an edited minimal rule', () => {
+        const legacyCore = `# Ballast Core Rules
 
-When preparing a PR, check \`tasks/todo.md\` for unchecked execution checklist items, unresolved acceptance criteria, missing test evidence, and unfinished outcome notes.
+## Invariants
 
-## Important Notes
-
-- \`tasks/todo.md\` is intentionally lowercase.
-- \`tasks/todo.md\` may merge into \`main\` as the record of branch work.
-- Items promoted to tracked issues should include the issue URL before the PR is merged.
-- Team bullet: tag the platform channel on promoted items.
-
-## Team Notes
-
-Keep this team section.
+- **Branch TODO triage**: track branch work in \`tasks/todo.md\`; before creating a PR, resolve, promote (to the configured task system), or remove every unchecked item.
+- Team invariant: keep it.
 `;
-      const canonical = buildContent('tasks', 'claude', 'todo', 'typescript');
-      const merged = patchRuleContent(legacy, canonical, 'claude');
-      expect(merged).toContain('## PR Consolidation and Cleanup');
-      expect(merged).not.toContain('## Before Creating a PR');
-      expect(merged).not.toContain('may merge into `main`');
-      expect(merged).not.toContain('should include the issue URL');
-      expect(merged).not.toContain('<Critical|High|Medium|Low>');
-      expect(merged).not.toContain(
-        'resolved or promoted before a PR is completed'
-      );
-      expect(merged).toContain(
-        '- `tasks/todo.md` does not merge into the default branch'
-      );
-      expect(merged).toContain(
-        '- Team bullet: tag the platform channel on promoted items.'
-      );
-      expect(merged).toContain('Keep this team section.');
+        const merged = patchRuleContent(
+          legacyCore,
+          buildContent('core', 'claude', undefined, 'typescript'),
+          'claude'
+        );
+        expect(merged).not.toContain('Branch TODO triage');
+        expect(merged).toContain('**Branch TODO consolidation**');
+        expect(merged).toContain('then delete the file before merge');
+        expect(merged).toContain('- Team invariant: keep it.');
+      });
+
+      test('rewrites the legacy cursor description and keeps team frontmatter', () => {
+        const legacyCursor = `---
+description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR'
+alwaysApply: true
+---
+
+Team body.
+`;
+        const merged = patchRuleContent(
+          legacyCursor,
+          buildContent('tasks', 'cursor', 'todo', 'typescript'),
+          'cursor'
+        );
+        expect(merged).not.toContain('triage before PR');
+        // The YAML writer may fold the long description across lines.
+        expect(merged.replace(/\n\s+/g, ' ')).toContain(
+          'consolidate it during the PR'
+        );
+        expect(merged).toContain('alwaysApply: true');
+      });
     });
 
     test('preserves a user-authored section that reuses the policy heading', () => {

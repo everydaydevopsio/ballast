@@ -2403,14 +2403,26 @@ def parse_markdown_body(content: str) -> tuple[str, list[tuple[str, str]]]:
 
 
 # Exact lines Ballast once generated whose policy has since changed. A
-# user-edited rule keeps its own sections through the merge, so these legacy
-# lines are rewritten in place; any line the user added is left alone.
+# user-edited rule keeps its own text through the merge, so these legacy lines
+# (frontmatter included) are rewritten in place; any line the user added is
+# left alone.
 SUPERSEDED_RULE_LINES: tuple[tuple[str, str], ...] = (
     (
         "Keep `tasks/todo.md` aligned with the structured execution template, and make sure outstanding work is resolved or promoted before a PR is completed.",
         "Keep `tasks/todo.md` aligned with the structured execution template, and consolidate outstanding work into the configured task system during the PR, then delete the file before merge.",
     ),
-    ("**Severity:** <Critical|High|Medium|Low>", "**Severity:** <High|Medium|Low>"),
+    (
+        "Manage `tasks/todo.md` during branch work. Triage all unchecked items before creating a PR.",
+        "Manage `tasks/todo.md` during branch work. Consolidate unchecked items into the task system during the PR, then delete the file before merge.",
+    ),
+    (
+        "- **Branch TODO triage**: track branch work in `tasks/todo.md`; before creating a PR, resolve, promote (to the configured task system), or remove every unchecked item.",
+        "- **Branch TODO consolidation**: track branch work in `tasks/todo.md`, one per branch; during the PR, resolve, promote (to the configured task system), or remove every unchecked item, then delete the file before merge.",
+    ),
+    (
+        "**Severity:** <Critical|High|Medium|Low>",
+        "**Severity:** <High|Medium|Low>",
+    ),
     (
         "- `tasks/todo.md` may merge into `main` as the record of branch work.",
         "- `tasks/todo.md` does not merge into the default branch; the PR description and linked issues are the durable record.",
@@ -2419,20 +2431,38 @@ SUPERSEDED_RULE_LINES: tuple[tuple[str, str], ...] = (
         "- Items promoted to tracked issues should include the issue URL before the PR is merged.",
         "- Items promoted to tracked issues must have their issue URLs in the PR description before the PR is merged.",
     ),
+    (
+        "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR'",
+        "description: 'Branch-local TODO tracking - manage tasks/todo.md and consolidate it during the PR'",
+    ),
+    (
+        "description: Branch-local TODO tracking - manage tasks/todo.md and triage before PR",
+        "description: Branch-local TODO tracking - manage tasks/todo.md and consolidate it during the PR",
+    ),
 )
 
-# Ballast-generated sections that canonical output no longer carries, keyed by
-# heading and a line of the generated body, so a user-authored section that
-# merely reuses the heading is preserved.
-SUPERSEDED_SECTIONS: tuple[tuple[str, str], ...] = (
-    (
-        "## Repository Tool Policy",
-        "Check `.rulesrc.json` `tools` before adding, installing, or running language tooling.",
-    ),
-    (
-        "## Before Creating a PR",
-        "When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items",
-    ),
+# Ballast-generated sections that canonical output no longer carries.
+# "signature" is a line of the generated body, so a user-authored section that
+# merely reuses the heading is preserved. "legacy_lines" are stripped and
+# whatever a team added moves into "carry_to"; without "legacy_lines" the
+# whole section is dropped.
+SUPERSEDED_SECTIONS: tuple[dict[str, object], ...] = (
+    {
+        "heading": "## Repository Tool Policy",
+        "signature": "Check `.rulesrc.json` `tools` before adding, installing, or running language tooling.",
+    },
+    {
+        "heading": "## Before Creating a PR",
+        "signature": "When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items",
+        "legacy_lines": (
+            "When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items, unresolved acceptance criteria, missing test evidence, and unfinished outcome notes.",
+            "Do not proceed with the PR until each remaining item has been triaged:",
+            "1. Resolve it now.",
+            "2. Promote it to the configured task system and record the issue link.",
+            "3. Remove it only if it is no longer relevant.",
+        ),
+        "carry_to": "## PR Consolidation and Cleanup",
+    },
 )
 
 
@@ -2441,22 +2471,51 @@ def replace_superseded_lines(text: str) -> str:
     return "\n".join(replacements.get(line, line) for line in text.split("\n"))
 
 
-def is_superseded_section(heading: str, text: str) -> bool:
-    return any(
-        heading == legacy_heading and signature in text
-        for legacy_heading, signature in SUPERSEDED_SECTIONS
-    )
+def superseded_remnant(heading: str, text: str) -> tuple[str, str] | None:
+    """Return (team-added remnant, carry target) for a superseded section, else None."""
+    for rule in SUPERSEDED_SECTIONS:
+        if heading != rule["heading"] or str(rule["signature"]) not in text:
+            continue
+        legacy_lines = rule.get("legacy_lines")
+        if not legacy_lines:
+            return "", ""
+        legacy = set(legacy_lines)  # type: ignore[arg-type]
+        kept = [
+            line for line in text.split("\n")[1:] if line.rstrip(" \t") not in legacy
+        ]
+        remnant = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+        return remnant, str(rule.get("carry_to", ""))
+    return None
 
 
 def merge_markdown_bodies(existing: str, canonical: str) -> str:
     if not existing.strip():
         return canonical
-    existing = replace_superseded_lines(existing.replace("\r\n", "\n"))
+    existing = existing.replace("\r\n", "\n")
 
     existing_intro, existing_sections = parse_markdown_body(existing)
     canonical_intro, canonical_sections = parse_markdown_body(canonical)
     existing_by_heading = {heading: text for heading, text in existing_sections}
     canonical_headings = {heading for heading, _ in canonical_sections}
+
+    # Drop stale Ballast-generated sections instead of preserving them like
+    # user-authored ones, but carry any team additions into the replacement.
+    carried: dict[str, list[str]] = {}
+    trailing: list[str] = []
+    for heading, text in existing_sections:
+        if heading in canonical_headings:
+            continue
+        superseded = superseded_remnant(heading, text)
+        if superseded is None:
+            trailing.append(text)
+            continue
+        remnant, carry_to = superseded
+        if not remnant:
+            continue
+        if carry_to and carry_to in canonical_headings:
+            carried.setdefault(carry_to, []).append(remnant)
+        else:
+            trailing.append(f"{heading}\n\n{remnant}")
 
     parts: list[str] = []
     intro = existing_intro or canonical_intro
@@ -2464,18 +2523,10 @@ def merge_markdown_bodies(existing: str, canonical: str) -> str:
         parts.append(intro)
 
     for heading, text in canonical_sections:
-        parts.append(existing_by_heading.get(heading, text))
+        section_text = existing_by_heading.get(heading, text)
+        parts.append("\n\n".join([section_text, *carried.get(heading, [])]))
 
-    for heading, text in existing_sections:
-        if heading in canonical_headings:
-            continue
-        # Drop stale Ballast-generated sections instead of preserving them like
-        # user-authored ones (for example the tool policy, which moved to the
-        # target manifest, and the pre-consolidation PR checklist).
-        if is_superseded_section(heading, text):
-            continue
-        parts.append(text)
-
+    parts.extend(trailing)
     return "\n\n".join(parts).rstrip() + "\n"
 
 
@@ -2490,6 +2541,7 @@ def patch_rule_content(existing: str, canonical: str, target: str) -> str:
     # via git autocrlf) still counts as pristine.
     if verify_rule_checksum(normalize_line_endings(existing)):
         return canonical
+    existing = replace_superseded_lines(normalize_line_endings(existing))
 
     if target in {"cursor", "opencode"}:
         existing_frontmatter, existing_body = split_frontmatter_document(existing)

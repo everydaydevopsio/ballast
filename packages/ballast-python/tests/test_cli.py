@@ -526,45 +526,80 @@ class PatchInstallTests(unittest.TestCase):
         self.assertIn("## Team Notes", merged)
         self.assertIn("Keep this.", merged)
 
+    LEGACY_TODO = (
+        Path(__file__).resolve().parents[3]
+        / "testdata"
+        / "legacy-rules"
+        / "tasks-todo-claude.md"
+    )
+
     def test_patch_migrates_user_edited_legacy_todo_rule(self) -> None:
-        legacy = """Keep `tasks/todo.md` aligned with the structured execution template, and make sure outstanding work is resolved or promoted before a PR is completed.
-
-## Issue Format
-
-**Severity:** <Critical|High|Medium|Low>
-
-## Before Creating a PR
-
-When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items, unresolved acceptance criteria, missing test evidence, and unfinished outcome notes.
-
-## Important Notes
-
-- `tasks/todo.md` is intentionally lowercase.
-- `tasks/todo.md` may merge into `main` as the record of branch work.
-- Items promoted to tracked issues should include the issue URL before the PR is merged.
-- Team bullet: tag the platform channel on promoted items.
-
-## Team Notes
-
-Keep this team section.
-"""
+        legacy = self.LEGACY_TODO.read_text(encoding="utf-8")
         canonical = cli.build_content("tasks", "claude", "python", "todo")
 
         merged = cli.patch_rule_content(legacy, canonical, "claude")
 
-        self.assertIn("## PR Consolidation and Cleanup", merged)
+        for stale in (
+            "## Before Creating a PR",
+            "Do not proceed with the PR until",
+            "Triage all unchecked items before creating a PR",
+            "may merge into `main`",
+            "should include the issue URL",
+            "<Critical|High|Medium|Low>",
+            "resolved or promoted before a PR is completed",
+        ):
+            self.assertNotIn(stale, merged)
+        for kept in (
+            "- `tasks/todo.md` does not merge into the default branch",
+            "- Team bullet: tag the platform channel on promoted items.",
+            "Keep this team section.",
+        ):
+            self.assertIn(kept, merged)
+        carried = merged.index(
+            "Team requirement: link the design review in the PR description."
+        )
+        self.assertGreater(carried, merged.index("## PR Consolidation and Cleanup"))
+        self.assertLess(carried, merged.index("## Important Notes"))
+
+    def test_patch_drops_legacy_checklist_without_team_text(self) -> None:
+        legacy = self.LEGACY_TODO.read_text(encoding="utf-8").replace(
+            "\nTeam requirement: link the design review in the PR description.\n", ""
+        )
+        canonical = cli.build_content("tasks", "claude", "python", "todo")
+
+        merged = cli.patch_rule_content(legacy, canonical, "claude")
+
         self.assertNotIn("## Before Creating a PR", merged)
-        self.assertNotIn("may merge into `main`", merged)
-        self.assertNotIn("should include the issue URL", merged)
-        self.assertNotIn("<Critical|High|Medium|Low>", merged)
-        self.assertNotIn("resolved or promoted before a PR is completed", merged)
-        self.assertIn(
-            "- `tasks/todo.md` does not merge into the default branch", merged
+        self.assertNotIn("Team requirement", merged)
+
+    def test_patch_rewrites_legacy_core_invariant(self) -> None:
+        legacy = (
+            "# Ballast Core Rules\n\n## Invariants\n\n"
+            "- **Branch TODO triage**: track branch work in `tasks/todo.md`; before creating a PR, resolve, promote (to the configured task system), or remove every unchecked item.\n"
+            "- Team invariant: keep it.\n"
         )
-        self.assertIn(
-            "- Team bullet: tag the platform channel on promoted items.", merged
+        canonical = cli.build_content("core", "claude", "python")
+
+        merged = cli.patch_rule_content(legacy, canonical, "claude")
+
+        self.assertNotIn("Branch TODO triage", merged)
+        self.assertIn("**Branch TODO consolidation**", merged)
+        self.assertIn("then delete the file before merge", merged)
+        self.assertIn("- Team invariant: keep it.", merged)
+
+    def test_patch_rewrites_legacy_cursor_description(self) -> None:
+        legacy = (
+            "---\n"
+            "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR'\n"
+            "alwaysApply: true\n---\n\nTeam body.\n"
         )
-        self.assertIn("Keep this team section.", merged)
+        canonical = cli.build_content("tasks", "cursor", "python", "todo")
+
+        merged = cli.patch_rule_content(legacy, canonical, "cursor")
+
+        self.assertNotIn("triage before PR", merged)
+        self.assertIn("consolidate it during the PR", merged)
+        self.assertIn("alwaysApply: true", merged)
 
     def test_patch_drops_stale_tool_policy_when_canonical_omits_it(self) -> None:
         existing = (

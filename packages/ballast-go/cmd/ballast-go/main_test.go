@@ -3893,45 +3893,30 @@ func TestSaveConfigPreservesHookRunner(t *testing.T) {
 	}
 }
 
-func TestPatchRuleContentMigratesUserEditedLegacyTodoRule(t *testing.T) {
-	legacy := `Keep ` + "`" + `tasks/todo.md` + "`" + ` aligned with the structured execution template, and make sure outstanding work is resolved or promoted before a PR is completed.
-
-## Issue Format
-
-**Severity:** <Critical|High|Medium|Low>
-
-## Before Creating a PR
-
-When preparing a PR, check ` + "`" + `tasks/todo.md` + "`" + ` for unchecked execution checklist items, unresolved acceptance criteria, missing test evidence, and unfinished outcome notes.
-
-## Important Notes
-
-- ` + "`" + `tasks/todo.md` + "`" + ` is intentionally lowercase.
-- ` + "`" + `tasks/todo.md` + "`" + ` may merge into ` + "`" + `main` + "`" + ` as the record of branch work.
-- Items promoted to tracked issues should include the issue URL before the PR is merged.
-- Team bullet: tag the platform channel on promoted items.
-
-## Team Notes
-
-Keep this team section.
-`
-	canonical, err := buildContent("tasks", "claude", "go", "todo", "pre-commit", "", "github", "none")
+func readLegacyTodoFixture(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "testdata", "legacy-rules", "tasks-todo-claude.md"))
 	if err != nil {
-		t.Fatalf("buildContent: %v", err)
+		t.Fatalf("read legacy fixture: %v", err)
 	}
-	merged := patchRuleContent(legacy, canonical, "claude")
-	for _, want := range []string{
-		"## PR Consolidation and Cleanup",
-		"- `tasks/todo.md` does not merge into the default branch",
-		"- Team bullet: tag the platform channel on promoted items.",
-		"Keep this team section.",
-	} {
-		if !strings.Contains(merged, want) {
-			t.Errorf("merged rule missing %q", want)
-		}
+	return string(data)
+}
+
+func mustBuildContent(t *testing.T, agentID, target, suffix string) string {
+	t.Helper()
+	content, err := buildContent(agentID, target, "go", suffix, "pre-commit", "", "github", "none")
+	if err != nil {
+		t.Fatalf("buildContent(%s, %s, %s): %v", agentID, target, suffix, err)
 	}
+	return content
+}
+
+func TestPatchRuleContentMigratesUserEditedLegacyTodoRule(t *testing.T) {
+	merged := patchRuleContent(readLegacyTodoFixture(t), mustBuildContent(t, "tasks", "claude", "todo"), "claude")
 	for _, stale := range []string{
 		"## Before Creating a PR",
+		"Do not proceed with the PR until",
+		"Triage all unchecked items before creating a PR",
 		"may merge into `main`",
 		"should include the issue URL",
 		"<Critical|High|Medium|Low>",
@@ -3939,6 +3924,53 @@ Keep this team section.
 	} {
 		if strings.Contains(merged, stale) {
 			t.Errorf("merged rule still contains legacy %q", stale)
+		}
+	}
+	for _, kept := range []string{
+		"- `tasks/todo.md` does not merge into the default branch",
+		"- Team bullet: tag the platform channel on promoted items.",
+		"Keep this team section.",
+	} {
+		if !strings.Contains(merged, kept) {
+			t.Errorf("merged rule missing %q", kept)
+		}
+	}
+	carried := strings.Index(merged, "Team requirement: link the design review in the PR description.")
+	if carried < strings.Index(merged, "## PR Consolidation and Cleanup") || carried > strings.Index(merged, "## Important Notes") {
+		t.Errorf("team requirement not carried into the consolidation section (index %d)", carried)
+	}
+}
+
+func TestPatchRuleContentDropsLegacyChecklistWithoutTeamText(t *testing.T) {
+	legacy := strings.Replace(readLegacyTodoFixture(t), "\n"+"Team requirement: link the design review in the PR description."+"\n", "", 1)
+	merged := patchRuleContent(legacy, mustBuildContent(t, "tasks", "claude", "todo"), "claude")
+	if strings.Contains(merged, "## Before Creating a PR") || strings.Contains(merged, "Team requirement") {
+		t.Errorf("legacy checklist section survived:\n%s", merged)
+	}
+}
+
+func TestPatchRuleContentRewritesLegacyCoreInvariant(t *testing.T) {
+	legacy := "# Ballast Core Rules\n\n## Invariants\n\n" + "- **Branch TODO triage**: track branch work in `tasks/todo.md`; before creating a PR, resolve, promote (to the configured task system), or remove every unchecked item." + "\n- Team invariant: keep it.\n"
+	merged := patchRuleContent(legacy, mustBuildContent(t, "core", "claude", ""), "claude")
+	if strings.Contains(merged, "Branch TODO triage") {
+		t.Errorf("legacy core invariant survived")
+	}
+	for _, want := range []string{"**Branch TODO consolidation**", "then delete the file before merge", "- Team invariant: keep it."} {
+		if !strings.Contains(merged, want) {
+			t.Errorf("merged core rule missing %q", want)
+		}
+	}
+}
+
+func TestPatchRuleContentRewritesLegacyCursorDescription(t *testing.T) {
+	legacy := "---\n" + "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR'" + "\nalwaysApply: true\n---\n\nTeam body.\n"
+	merged := patchRuleContent(legacy, mustBuildContent(t, "tasks", "cursor", "todo"), "cursor")
+	if strings.Contains(merged, "triage before PR") {
+		t.Errorf("legacy cursor description survived")
+	}
+	for _, want := range []string{"consolidate it during the PR", "alwaysApply: true"} {
+		if !strings.Contains(merged, want) {
+			t.Errorf("merged cursor rule missing %q", want)
 		}
 	}
 }

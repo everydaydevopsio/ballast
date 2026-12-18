@@ -2038,15 +2038,26 @@ func parseMarkdownBody(content string) (string, []markdownSection) {
 }
 
 // supersededRuleLines lists exact lines Ballast once generated whose policy
-// has since changed. A user-edited rule keeps its own sections through the
-// merge, so these legacy lines are rewritten in place; any line the user added
-// is left alone.
+// has since changed. A user-edited rule keeps its own text through the merge,
+// so these legacy lines (frontmatter included) are rewritten in place; any
+// line the user added is left alone.
 var supersededRuleLines = [][2]string{
 	{
 		"Keep `tasks/todo.md` aligned with the structured execution template, and make sure outstanding work is resolved or promoted before a PR is completed.",
 		"Keep `tasks/todo.md` aligned with the structured execution template, and consolidate outstanding work into the configured task system during the PR, then delete the file before merge.",
 	},
-	{"**Severity:** <Critical|High|Medium|Low>", "**Severity:** <High|Medium|Low>"},
+	{
+		"Manage `tasks/todo.md` during branch work. Triage all unchecked items before creating a PR.",
+		"Manage `tasks/todo.md` during branch work. Consolidate unchecked items into the task system during the PR, then delete the file before merge.",
+	},
+	{
+		"- **Branch TODO triage**: track branch work in `tasks/todo.md`; before creating a PR, resolve, promote (to the configured task system), or remove every unchecked item.",
+		"- **Branch TODO consolidation**: track branch work in `tasks/todo.md`, one per branch; during the PR, resolve, promote (to the configured task system), or remove every unchecked item, then delete the file before merge.",
+	},
+	{
+		"**Severity:** <Critical|High|Medium|Low>",
+		"**Severity:** <High|Medium|Low>",
+	},
 	{
 		"- `tasks/todo.md` may merge into `main` as the record of branch work.",
 		"- `tasks/todo.md` does not merge into the default branch; the PR description and linked issues are the durable record.",
@@ -2055,15 +2066,45 @@ var supersededRuleLines = [][2]string{
 		"- Items promoted to tracked issues should include the issue URL before the PR is merged.",
 		"- Items promoted to tracked issues must have their issue URLs in the PR description before the PR is merged.",
 	},
+	{
+		"description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR'",
+		"description: 'Branch-local TODO tracking - manage tasks/todo.md and consolidate it during the PR'",
+	},
+	{
+		"description: Branch-local TODO tracking - manage tasks/todo.md and triage before PR",
+		"description: Branch-local TODO tracking - manage tasks/todo.md and consolidate it during the PR",
+	},
 }
 
-// supersededSections lists Ballast-generated sections that canonical output no
-// longer carries, keyed by heading and a line of the generated body, so a
+// supersededSection describes a Ballast-generated section that canonical
+// output no longer carries. signature is a line of the generated body, so a
 // user-authored section that merely reuses the heading is preserved.
-var supersededSections = [][2]string{
-	{"## Repository Tool Policy", "Check `.rulesrc.json` `tools` before adding, installing, or running language tooling."},
-	{"## Before Creating a PR", "When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items"},
+// legacyLines are stripped and whatever a team added moves into carryTo;
+// without legacyLines the whole section is dropped.
+type supersededSection struct {
+	heading     string
+	signature   string
+	legacyLines []string
+	carryTo     string
 }
+
+var supersededSections = []supersededSection{
+	{heading: "## Repository Tool Policy", signature: "Check `.rulesrc.json` `tools` before adding, installing, or running language tooling."},
+	{
+		heading:   "## Before Creating a PR",
+		signature: "When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items",
+		legacyLines: []string{
+			"When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items, unresolved acceptance criteria, missing test evidence, and unfinished outcome notes.",
+			"Do not proceed with the PR until each remaining item has been triaged:",
+			"1. Resolve it now.",
+			"2. Promote it to the configured task system and record the issue link.",
+			"3. Remove it only if it is no longer relevant.",
+		},
+		carryTo: "## PR Consolidation and Cleanup",
+	},
+}
+
+var excessBlankLines = regexp.MustCompile(`\n{3,}`)
 
 func replaceSupersededLines(text string) string {
 	lines := strings.Split(text, "\n")
@@ -2078,20 +2119,40 @@ func replaceSupersededLines(text string) string {
 	return strings.Join(lines, "\n")
 }
 
-func isSupersededSection(heading, text string) bool {
-	for _, pair := range supersededSections {
-		if heading == pair[0] && strings.Contains(text, pair[1]) {
-			return true
+// supersededRemnant reports whether a section is a superseded Ballast section
+// and, if so, the team-added text left after stripping generated lines and
+// where to carry it.
+func supersededRemnant(heading, text string) (remnant, carryTo string, superseded bool) {
+	for _, rule := range supersededSections {
+		if heading != rule.heading || !strings.Contains(text, rule.signature) {
+			continue
 		}
+		if len(rule.legacyLines) == 0 {
+			return "", "", true
+		}
+		legacy := make(map[string]struct{}, len(rule.legacyLines))
+		for _, line := range rule.legacyLines {
+			legacy[line] = struct{}{}
+		}
+		lines := strings.Split(text, "\n")[1:]
+		kept := make([]string, 0, len(lines))
+		for _, line := range lines {
+			if _, ok := legacy[strings.TrimRight(line, " \t")]; ok {
+				continue
+			}
+			kept = append(kept, line)
+		}
+		remnant = strings.TrimSpace(excessBlankLines.ReplaceAllString(strings.Join(kept, "\n"), "\n\n"))
+		return remnant, rule.carryTo, true
 	}
-	return false
+	return "", "", false
 }
 
 func mergeMarkdownBodies(existing, canonical string) string {
 	if strings.TrimSpace(existing) == "" {
 		return normalizeLineEndings(canonical)
 	}
-	existing = replaceSupersededLines(normalizeLineEndings(existing))
+	existing = normalizeLineEndings(existing)
 	existingIntro, existingSections := parseMarkdownBody(existing)
 	canonicalIntro, canonicalSections := parseMarkdownBody(canonical)
 	existingByHeading := make(map[string]string, len(existingSections))
@@ -2102,6 +2163,30 @@ func mergeMarkdownBodies(existing, canonical string) string {
 	for _, section := range canonicalSections {
 		canonicalHeadings[section.heading] = struct{}{}
 	}
+
+	// Drop stale Ballast-generated sections instead of preserving them like
+	// user-authored ones, but carry any team additions into the replacement.
+	carried := map[string][]string{}
+	trailing := make([]string, 0, len(existingSections))
+	for _, section := range existingSections {
+		if _, ok := canonicalHeadings[section.heading]; ok {
+			continue
+		}
+		remnant, carryTo, superseded := supersededRemnant(section.heading, section.text)
+		if !superseded {
+			trailing = append(trailing, section.text)
+			continue
+		}
+		if remnant == "" {
+			continue
+		}
+		if _, ok := canonicalHeadings[carryTo]; ok && carryTo != "" {
+			carried[carryTo] = append(carried[carryTo], remnant)
+		} else {
+			trailing = append(trailing, section.heading+"\n\n"+remnant)
+		}
+	}
+
 	parts := make([]string, 0, len(existingSections)+len(canonicalSections)+1)
 	intro := existingIntro
 	if intro == "" {
@@ -2111,24 +2196,16 @@ func mergeMarkdownBodies(existing, canonical string) string {
 		parts = append(parts, intro)
 	}
 	for _, section := range canonicalSections {
+		text := section.text
 		if existingText, ok := existingByHeading[section.heading]; ok {
-			parts = append(parts, existingText)
-		} else {
-			parts = append(parts, section.text)
+			text = existingText
 		}
+		if extra := carried[section.heading]; len(extra) > 0 {
+			text = strings.Join(append([]string{text}, extra...), "\n\n")
+		}
+		parts = append(parts, text)
 	}
-	for _, section := range existingSections {
-		if _, ok := canonicalHeadings[section.heading]; ok {
-			continue
-		}
-		// Drop stale Ballast-generated sections instead of preserving them like
-		// user-authored ones (for example the tool policy, which moved to the
-		// target manifest, and the pre-consolidation PR checklist).
-		if isSupersededSection(section.heading, section.text) {
-			continue
-		}
-		parts = append(parts, section.text)
-	}
+	parts = append(parts, trailing...)
 	return strings.TrimRight(strings.Join(parts, "\n\n"), "\n") + "\n"
 }
 
@@ -2144,6 +2221,7 @@ func patchRuleContent(existing, canonical, target string) string {
 	if verifyRuleChecksum(normalizeLineEndings(existing)) {
 		return normalizeLineEndings(canonical)
 	}
+	existing = replaceSupersededLines(normalizeLineEndings(existing))
 	if target == "cursor" || target == "opencode" {
 		existingFrontmatter, existingBody := splitFrontmatterDocument(existing)
 		canonicalFrontmatter, canonicalBody := splitFrontmatterDocument(canonical)
