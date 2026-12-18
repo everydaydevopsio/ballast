@@ -606,6 +606,18 @@ class PatchInstallTests(unittest.TestCase):
                 "folded double-quoted",
                 'description: "Branch-local TODO tracking - manage tasks/todo.md and\n  triage before PR"',
             ),
+            (
+                "single line with comment",
+                "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR' # team note",
+            ),
+            (
+                "plain with comment",
+                "description: Branch-local TODO tracking - manage tasks/todo.md and triage before PR # team note",
+            ),
+            (
+                "folded block with indicator comment",
+                "description: >- # team note\n  Branch-local TODO tracking - manage tasks/todo.md and triage before\n  PR",
+            ),
         ):
             with self.subTest(form=form):
                 legacy = f"---\n{description}\nalwaysApply: true\n---\n\nTeam body.\n"

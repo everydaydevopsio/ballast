@@ -3405,8 +3405,10 @@ func resolveMonorepoPlan(root string, args []string) (*monorepoPlan, error) {
 	}
 	// Every Ballast-managed repository gets the SDLC tool guidance. Persist it
 	// here so the common pass installs it and stale-rule cleanup keeps it; the
-	// backends add it the same way for single-language installs.
-	if len(configToSave.Agents) > 0 && !slices.Contains(configToSave.Agents, "sdlc-tools") {
+	// backends add it the same way for single-language installs. Removal-only
+	// runs invoke no backend, so adding it there would advertise a rule that
+	// was never written; the next install adds it.
+	if !cleanupOnly && !languageCleanupOnly && len(configToSave.Agents) > 0 && !slices.Contains(configToSave.Agents, "sdlc-tools") {
 		configToSave.Agents = append(configToSave.Agents, "sdlc-tools")
 	}
 	commonSelection := filterAgents(configToSave.Agents, commonAgentIDs())

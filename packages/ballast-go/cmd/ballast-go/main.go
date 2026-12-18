@@ -1970,15 +1970,29 @@ func yamlScalarValue(blockText string) string {
 	if !found {
 		return ""
 	}
-	value := strings.Join(strings.Fields(rest), " ")
+	lines := strings.Split(rest, "\n")
+	first := strings.TrimSpace(lines[0])
 	for _, indicator := range []string{">-", ">+", ">", "|-", "|+", "|"} {
-		if strings.HasPrefix(value, indicator+" ") || value == indicator {
-			value = strings.TrimSpace(strings.TrimPrefix(value, indicator))
-			break
+		if first == indicator || strings.HasPrefix(first, indicator+" ") {
+			// Block scalar: the indicator line may carry a comment; the
+			// content lines hold no comments ("#" is literal there).
+			return strings.Join(strings.Fields(strings.Join(lines[1:], " ")), " ")
 		}
 	}
-	if len(value) >= 2 && (value[0] == '\'' || value[0] == '"') && value[len(value)-1] == value[0] {
-		value = value[1 : len(value)-1]
+	value := strings.Join(strings.Fields(rest), " ")
+	if value != "" && (value[0] == '\'' || value[0] == '"') {
+		// Quoted scalar, optionally followed by a comment.
+		if end := strings.LastIndexByte(value, value[0]); end > 0 {
+			after := strings.TrimSpace(value[end+1:])
+			if after == "" || strings.HasPrefix(after, "#") {
+				return value[1:end]
+			}
+		}
+		return value
+	}
+	// Plain scalar: " #" starts a comment.
+	if index := strings.Index(value, " #"); index >= 0 {
+		value = strings.TrimSpace(value[:index])
 	}
 	return value
 }

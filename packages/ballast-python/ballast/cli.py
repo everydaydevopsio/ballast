@@ -2356,14 +2356,25 @@ def yaml_scalar_value(block_text: str) -> str:
     _, found, rest = block_text.partition(":")
     if not found:
         return ""
-    value = " ".join(rest.split())
+    lines = rest.split("\n")
+    first = lines[0].strip()
     for indicator in (">-", ">+", ">", "|-", "|+", "|"):
-        if value == indicator or value.startswith(indicator + " "):
-            value = value[len(indicator) :].strip()
-            break
-    if len(value) >= 2 and value[0] in "'\"" and value[-1] == value[0]:
-        value = value[1:-1]
-    return value
+        if first == indicator or first.startswith(indicator + " "):
+            # Block scalar: the indicator line may carry a comment; the content
+            # lines hold no comments ("#" is literal there).
+            return " ".join(" ".join(lines[1:]).split())
+    value = " ".join(rest.split())
+    if value and value[0] in "'\"":
+        # Quoted scalar, optionally followed by a comment.
+        end = value.rfind(value[0])
+        if end > 0:
+            after = value[end + 1 :].strip()
+            if not after or after.startswith("#"):
+                return value[1:end]
+        return value
+    # Plain scalar: " #" starts a comment.
+    index = value.find(" #")
+    return value[:index].strip() if index >= 0 else value
 
 
 def is_superseded_yaml_block(key: str, block_text: str) -> bool:
