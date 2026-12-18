@@ -137,10 +137,64 @@ function parseMarkdownBody(content: string): ParsedMarkdownBody {
   return { intro, sections };
 }
 
+// Exact lines Ballast once generated whose policy has since changed. A
+// user-edited rule keeps its own sections through the merge, so these legacy
+// lines are rewritten in place; any line the user added is left alone.
+const SUPERSEDED_RULE_LINES: ReadonlyArray<readonly [string, string]> = [
+  [
+    'Keep `tasks/todo.md` aligned with the structured execution template, and make sure outstanding work is resolved or promoted before a PR is completed.',
+    'Keep `tasks/todo.md` aligned with the structured execution template, and consolidate outstanding work into the configured task system during the PR, then delete the file before merge.'
+  ],
+  [
+    '**Severity:** <Critical|High|Medium|Low>',
+    '**Severity:** <High|Medium|Low>'
+  ],
+  [
+    '- `tasks/todo.md` may merge into `main` as the record of branch work.',
+    '- `tasks/todo.md` does not merge into the default branch; the PR description and linked issues are the durable record.'
+  ],
+  [
+    '- Items promoted to tracked issues should include the issue URL before the PR is merged.',
+    '- Items promoted to tracked issues must have their issue URLs in the PR description before the PR is merged.'
+  ]
+];
+
+// Ballast-generated sections that canonical output no longer carries, keyed
+// by heading and a line of the generated body, so a user-authored section
+// that merely reuses the heading is preserved.
+const SUPERSEDED_SECTIONS: ReadonlyArray<readonly [string, string]> = [
+  [
+    '## Repository Tool Policy',
+    'Check `.rulesrc.json` `tools` before adding, installing, or running language tooling.'
+  ],
+  [
+    '## Before Creating a PR',
+    'When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items'
+  ]
+];
+
+function replaceSupersededLines(text: string): string {
+  return text
+    .split('\n')
+    .map((line) => {
+      const match = SUPERSEDED_RULE_LINES.find(([legacy]) => line === legacy);
+      return match ? match[1] : line;
+    })
+    .join('\n');
+}
+
+function isSupersededSection(section: MarkdownSection): boolean {
+  return SUPERSEDED_SECTIONS.some(
+    ([heading, signature]) =>
+      section.heading === heading && section.text.includes(signature)
+  );
+}
+
 function mergeMarkdownBodies(existing: string, canonical: string): string {
   if (!existing.trim()) {
     return canonical.trimEnd() + '\n';
   }
+  existing = replaceSupersededLines(normalizeLineEndings(existing));
 
   const existingParsed = parseMarkdownBody(existing);
   const canonicalParsed = parseMarkdownBody(canonical);
@@ -165,17 +219,10 @@ function mergeMarkdownBodies(existing: string, canonical: string): string {
     if (canonicalHeadings.has(section.heading)) {
       continue;
     }
-    // The tool policy is Ballast-generated; when canonical output no longer
-    // carries it (it moved to the target manifest), drop the stale copy
-    // instead of preserving it like a user-authored section. Match on the
-    // generated body signature so a user-authored section that merely reuses
-    // the heading is preserved.
-    if (
-      section.heading === '## Repository Tool Policy' &&
-      section.text.includes(
-        'Check `.rulesrc.json` `tools` before adding, installing, or running language tooling.'
-      )
-    ) {
+    // Drop stale Ballast-generated sections instead of preserving them like
+    // user-authored ones (for example the tool policy, which moved to the
+    // target manifest, and the pre-consolidation PR checklist).
+    if (isSupersededSection(section)) {
       continue;
     }
     parts.push(section.text);

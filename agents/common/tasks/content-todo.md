@@ -134,12 +134,12 @@ Proceed with: A (recommended), B, C, or alternate direction?
 
 ## PR Consolidation and Cleanup
 
-`tasks/todo.md` lives for one branch. Consolidate it during the PR, once review fixes have landed, and before merge:
+`tasks/todo.md` lives for one branch. Consolidate it during the PR, once review fixes have landed and before the final review request, so the reviewed commit is the one that merges:
 
 1. Check it for unchecked execution items, unresolved acceptance criteria, missing test evidence, and unfinished outcome notes.
 2. Triage each remaining item: resolve it now; promote it to the configured task system and list the issue link in the PR description; or remove it only if it is no longer relevant.
 3. Carry the outcome evidence that matters into the PR description.
-4. Delete `tasks/todo.md` in the branch's final commit so it never reaches the default branch.
+4. Delete `tasks/todo.md` so it never reaches the default branch, then get the final review on that commit.
 
 Do not merge while any item is untriaged.
 

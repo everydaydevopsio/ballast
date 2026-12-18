@@ -526,6 +526,46 @@ class PatchInstallTests(unittest.TestCase):
         self.assertIn("## Team Notes", merged)
         self.assertIn("Keep this.", merged)
 
+    def test_patch_migrates_user_edited_legacy_todo_rule(self) -> None:
+        legacy = """Keep `tasks/todo.md` aligned with the structured execution template, and make sure outstanding work is resolved or promoted before a PR is completed.
+
+## Issue Format
+
+**Severity:** <Critical|High|Medium|Low>
+
+## Before Creating a PR
+
+When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items, unresolved acceptance criteria, missing test evidence, and unfinished outcome notes.
+
+## Important Notes
+
+- `tasks/todo.md` is intentionally lowercase.
+- `tasks/todo.md` may merge into `main` as the record of branch work.
+- Items promoted to tracked issues should include the issue URL before the PR is merged.
+- Team bullet: tag the platform channel on promoted items.
+
+## Team Notes
+
+Keep this team section.
+"""
+        canonical = cli.build_content("tasks", "claude", "python", "todo")
+
+        merged = cli.patch_rule_content(legacy, canonical, "claude")
+
+        self.assertIn("## PR Consolidation and Cleanup", merged)
+        self.assertNotIn("## Before Creating a PR", merged)
+        self.assertNotIn("may merge into `main`", merged)
+        self.assertNotIn("should include the issue URL", merged)
+        self.assertNotIn("<Critical|High|Medium|Low>", merged)
+        self.assertNotIn("resolved or promoted before a PR is completed", merged)
+        self.assertIn(
+            "- `tasks/todo.md` does not merge into the default branch", merged
+        )
+        self.assertIn(
+            "- Team bullet: tag the platform channel on promoted items.", merged
+        )
+        self.assertIn("Keep this team section.", merged)
+
     def test_patch_drops_stale_tool_policy_when_canonical_omits_it(self) -> None:
         existing = (
             "# Rules\n\nIntro.\n\n## Repository Tool Policy\n\n"

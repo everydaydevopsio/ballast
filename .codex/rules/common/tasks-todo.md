@@ -1,4 +1,4 @@
-<!-- ballast:rule id="typescript/tasks/todo" version="5.24.0" checksum="4138c7af099ebe35d092ba8f1e32cdd359cc069d873161838413aedfbf302197" -->
+<!-- ballast:rule id="typescript/tasks/todo" version="5.24.0" checksum="6de7f6e909fa2a072f4f804df54324f81e92bceb49ea26de68f101ddeaa00910" -->
 # Branch-Local TODO Tracking
 
 Manage `tasks/todo.md` during branch work. Consolidate unchecked items into the task system during the PR, then delete the file before merge.
@@ -140,12 +140,12 @@ Proceed with: A (recommended), B, C, or alternate direction?
 
 ## PR Consolidation and Cleanup
 
-`tasks/todo.md` lives for one branch. Consolidate it during the PR, once review fixes have landed, and before merge:
+`tasks/todo.md` lives for one branch. Consolidate it during the PR, once review fixes have landed and before the final review request, so the reviewed commit is the one that merges:
 
 1. Check it for unchecked execution items, unresolved acceptance criteria, missing test evidence, and unfinished outcome notes.
 2. Triage each remaining item: resolve it now; promote it to the configured task system and list the issue link in the PR description; or remove it only if it is no longer relevant.
 3. Carry the outcome evidence that matters into the PR description.
-4. Delete `tasks/todo.md` in the branch's final commit so it never reaches the default branch.
+4. Delete `tasks/todo.md` so it never reaches the default branch, then get the final review on that commit.
 
 Do not merge while any item is untriaged.
 

@@ -476,7 +476,7 @@ describe('build', () => {
       expect(content).toContain('**Severity:** <High|Medium|Low>');
       expect(content).toContain('## PR Consolidation and Cleanup');
       expect(content).toContain(
-        "Delete `tasks/todo.md` in the branch's final commit"
+        'Delete `tasks/todo.md` so it never reaches the default branch, then get the final review on that commit'
       );
       expect(content).toContain('**Option A (Recommended)**');
       expect(content).toContain('**Decision Request**');

@@ -3892,3 +3892,53 @@ func TestSaveConfigPreservesHookRunner(t *testing.T) {
 		t.Fatalf("an explicit runner should win, got %q", got)
 	}
 }
+
+func TestPatchRuleContentMigratesUserEditedLegacyTodoRule(t *testing.T) {
+	legacy := `Keep ` + "`" + `tasks/todo.md` + "`" + ` aligned with the structured execution template, and make sure outstanding work is resolved or promoted before a PR is completed.
+
+## Issue Format
+
+**Severity:** <Critical|High|Medium|Low>
+
+## Before Creating a PR
+
+When preparing a PR, check ` + "`" + `tasks/todo.md` + "`" + ` for unchecked execution checklist items, unresolved acceptance criteria, missing test evidence, and unfinished outcome notes.
+
+## Important Notes
+
+- ` + "`" + `tasks/todo.md` + "`" + ` is intentionally lowercase.
+- ` + "`" + `tasks/todo.md` + "`" + ` may merge into ` + "`" + `main` + "`" + ` as the record of branch work.
+- Items promoted to tracked issues should include the issue URL before the PR is merged.
+- Team bullet: tag the platform channel on promoted items.
+
+## Team Notes
+
+Keep this team section.
+`
+	canonical, err := buildContent("tasks", "claude", "go", "todo", "pre-commit", "", "github", "none")
+	if err != nil {
+		t.Fatalf("buildContent: %v", err)
+	}
+	merged := patchRuleContent(legacy, canonical, "claude")
+	for _, want := range []string{
+		"## PR Consolidation and Cleanup",
+		"- `tasks/todo.md` does not merge into the default branch",
+		"- Team bullet: tag the platform channel on promoted items.",
+		"Keep this team section.",
+	} {
+		if !strings.Contains(merged, want) {
+			t.Errorf("merged rule missing %q", want)
+		}
+	}
+	for _, stale := range []string{
+		"## Before Creating a PR",
+		"may merge into `main`",
+		"should include the issue URL",
+		"<Critical|High|Medium|Low>",
+		"resolved or promoted before a PR is completed",
+	} {
+		if strings.Contains(merged, stale) {
+			t.Errorf("merged rule still contains legacy %q", stale)
+		}
+	}
+}

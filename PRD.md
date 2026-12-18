@@ -705,7 +705,7 @@ Agents in Ballast-managed repositories have no installable guidance on which Eve
 3. The rule must state that a repository's existing tooling wins, and that agents verify a tool's installed interface before relying on it.
 4. Deployment ownership must be a repository fact: the manifest's Repository Facts section must include a "Deployment owner and promotion target" entry, and the rule must tell agents to read it, or ask and record it when missing, never infer it.
 5. Ticketing must stay owned by the `tasks` agent and the `taskSystem` setting. The task-system rule must render a ticket lifecycle (intake and closure) for the configured tracker only: GitHub Issues, Linear, or Jira. With `taskSystem: none` it must render no lifecycle.
-6. `tasks/todo.md` must be one file per branch. During the PR, every unchecked item must be resolved, promoted to the configured task system with the link in the PR description, or removed; the file must then be deleted before merge. The PR review cycle skill must include this consolidation step.
+6. `tasks/todo.md` must be one file per branch. During the PR, every unchecked item must be resolved, promoted to the configured task system with the link in the PR description, or removed; the file must then be deleted before merge. Consolidation happens before the final review request, so the reviewed commit is the one that merges. The PR review cycle skill must include this consolidation step. `ballast upgrade --patch` on a user-edited legacy rule must drop the superseded PR checklist section and rewrite the legacy policy lines in place, preserving user-added content.
 7. Severity in Ballast-authored review and issue templates must use High, Medium, and Low.
 8. The emitted `sdlc-tools` rule must stay within the 5 KB per-rule budget.
 
@@ -716,4 +716,5 @@ Agents in Ballast-managed repositories have no installable guidance on which Eve
 3. Every backend's Repository Facts template, and the wrapper's discovered section, include the deployment owner entry.
 4. Rendering the task-system rule for `github`, `linear`, and `jira` includes only that tracker's lifecycle and leaves no conditional markers.
 5. The `tasks/todo.md` rule and the review cycle skill describe consolidation during the PR and deletion before merge.
-6. Automated tests cover the implicit agent in each backend, the lifecycle rendering, the `none` case, the tool entries, the deployment fact, and the rule size.
+6. Patching a user-edited legacy `tasks/todo.md` rule with each backend yields the consolidation policy without the old merge permission, while keeping user-added bullets and sections.
+7. Automated tests cover the implicit agent in each backend, the lifecycle rendering, the `none` case, the tool entries, the deployment fact, and the rule size.

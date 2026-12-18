@@ -169,13 +169,14 @@ If checks fail, inspect the failing logs, fix the root cause, run relevant valid
 
 ## Consolidate Branch Tasks
 
-After the last review cycle and before reporting the PR as ready to merge, consolidate `tasks/todo.md` when the branch has one:
+Consolidate `tasks/todo.md`, when the branch has one, once review findings are fixed and **before** the final review request, so the reviewed commit is the one that merges:
 
 1. Resolve, promote to the configured task system, or remove every unchecked item, as the `tasks/todo.md` rule describes.
 2. Add each promoted item's issue link to the PR description.
-3. Delete `tasks/todo.md` in a final commit, push, and confirm CI passes on that commit.
+3. Delete `tasks/todo.md` in a commit, push, and confirm CI passes on that commit.
+4. Request review on the resulting HEAD. Consolidation commits count as a review cycle: if resolving items or deleting the file landed after the latest settled review, that review does not cover HEAD.
 
-Do not report the PR as ready to merge while any item is untriaged.
+If the cycle limit is reached before a review settles on the consolidated HEAD, report the review as pending on that commit; do not report the PR as ready to merge. Do not report it as ready while any item is untriaged.
 
 ## Reviewer: Copilot
 

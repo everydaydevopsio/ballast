@@ -2402,9 +2402,56 @@ def parse_markdown_body(content: str) -> tuple[str, list[tuple[str, str]]]:
     return intro, sections
 
 
+# Exact lines Ballast once generated whose policy has since changed. A
+# user-edited rule keeps its own sections through the merge, so these legacy
+# lines are rewritten in place; any line the user added is left alone.
+SUPERSEDED_RULE_LINES: tuple[tuple[str, str], ...] = (
+    (
+        "Keep `tasks/todo.md` aligned with the structured execution template, and make sure outstanding work is resolved or promoted before a PR is completed.",
+        "Keep `tasks/todo.md` aligned with the structured execution template, and consolidate outstanding work into the configured task system during the PR, then delete the file before merge.",
+    ),
+    ("**Severity:** <Critical|High|Medium|Low>", "**Severity:** <High|Medium|Low>"),
+    (
+        "- `tasks/todo.md` may merge into `main` as the record of branch work.",
+        "- `tasks/todo.md` does not merge into the default branch; the PR description and linked issues are the durable record.",
+    ),
+    (
+        "- Items promoted to tracked issues should include the issue URL before the PR is merged.",
+        "- Items promoted to tracked issues must have their issue URLs in the PR description before the PR is merged.",
+    ),
+)
+
+# Ballast-generated sections that canonical output no longer carries, keyed by
+# heading and a line of the generated body, so a user-authored section that
+# merely reuses the heading is preserved.
+SUPERSEDED_SECTIONS: tuple[tuple[str, str], ...] = (
+    (
+        "## Repository Tool Policy",
+        "Check `.rulesrc.json` `tools` before adding, installing, or running language tooling.",
+    ),
+    (
+        "## Before Creating a PR",
+        "When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items",
+    ),
+)
+
+
+def replace_superseded_lines(text: str) -> str:
+    replacements = dict(SUPERSEDED_RULE_LINES)
+    return "\n".join(replacements.get(line, line) for line in text.split("\n"))
+
+
+def is_superseded_section(heading: str, text: str) -> bool:
+    return any(
+        heading == legacy_heading and signature in text
+        for legacy_heading, signature in SUPERSEDED_SECTIONS
+    )
+
+
 def merge_markdown_bodies(existing: str, canonical: str) -> str:
     if not existing.strip():
         return canonical
+    existing = replace_superseded_lines(existing.replace("\r\n", "\n"))
 
     existing_intro, existing_sections = parse_markdown_body(existing)
     canonical_intro, canonical_sections = parse_markdown_body(canonical)
@@ -2422,15 +2469,10 @@ def merge_markdown_bodies(existing: str, canonical: str) -> str:
     for heading, text in existing_sections:
         if heading in canonical_headings:
             continue
-        # The tool policy is Ballast-generated; when canonical output no longer
-        # carries it (it moved to the target manifest), drop the stale copy
-        # instead of preserving it like a user-authored section. Match on the
-        # generated body signature so a user-authored section that merely
-        # reuses the heading is preserved.
-        if heading == "## Repository Tool Policy" and (
-            "Check `.rulesrc.json` `tools` before adding, installing, or running language tooling."
-            in text
-        ):
+        # Drop stale Ballast-generated sections instead of preserving them like
+        # user-authored ones (for example the tool policy, which moved to the
+        # target manifest, and the pre-consolidation PR checklist).
+        if is_superseded_section(heading, text):
             continue
         parts.append(text)
 

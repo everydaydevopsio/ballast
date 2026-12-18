@@ -2037,10 +2037,61 @@ func parseMarkdownBody(content string) (string, []markdownSection) {
 	return intro, sections
 }
 
+// supersededRuleLines lists exact lines Ballast once generated whose policy
+// has since changed. A user-edited rule keeps its own sections through the
+// merge, so these legacy lines are rewritten in place; any line the user added
+// is left alone.
+var supersededRuleLines = [][2]string{
+	{
+		"Keep `tasks/todo.md` aligned with the structured execution template, and make sure outstanding work is resolved or promoted before a PR is completed.",
+		"Keep `tasks/todo.md` aligned with the structured execution template, and consolidate outstanding work into the configured task system during the PR, then delete the file before merge.",
+	},
+	{"**Severity:** <Critical|High|Medium|Low>", "**Severity:** <High|Medium|Low>"},
+	{
+		"- `tasks/todo.md` may merge into `main` as the record of branch work.",
+		"- `tasks/todo.md` does not merge into the default branch; the PR description and linked issues are the durable record.",
+	},
+	{
+		"- Items promoted to tracked issues should include the issue URL before the PR is merged.",
+		"- Items promoted to tracked issues must have their issue URLs in the PR description before the PR is merged.",
+	},
+}
+
+// supersededSections lists Ballast-generated sections that canonical output no
+// longer carries, keyed by heading and a line of the generated body, so a
+// user-authored section that merely reuses the heading is preserved.
+var supersededSections = [][2]string{
+	{"## Repository Tool Policy", "Check `.rulesrc.json` `tools` before adding, installing, or running language tooling."},
+	{"## Before Creating a PR", "When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items"},
+}
+
+func replaceSupersededLines(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		for _, pair := range supersededRuleLines {
+			if line == pair[0] {
+				lines[i] = pair[1]
+				break
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func isSupersededSection(heading, text string) bool {
+	for _, pair := range supersededSections {
+		if heading == pair[0] && strings.Contains(text, pair[1]) {
+			return true
+		}
+	}
+	return false
+}
+
 func mergeMarkdownBodies(existing, canonical string) string {
 	if strings.TrimSpace(existing) == "" {
 		return normalizeLineEndings(canonical)
 	}
+	existing = replaceSupersededLines(normalizeLineEndings(existing))
 	existingIntro, existingSections := parseMarkdownBody(existing)
 	canonicalIntro, canonicalSections := parseMarkdownBody(canonical)
 	existingByHeading := make(map[string]string, len(existingSections))
@@ -2070,13 +2121,10 @@ func mergeMarkdownBodies(existing, canonical string) string {
 		if _, ok := canonicalHeadings[section.heading]; ok {
 			continue
 		}
-		// The tool policy is Ballast-generated; when canonical output no longer
-		// carries it (it moved to the target manifest), drop the stale copy
-		// instead of preserving it like a user-authored section. Match on the
-		// generated body signature so a user-authored section that merely
-		// reuses the heading is preserved.
-		if section.heading == "## Repository Tool Policy" &&
-			strings.Contains(section.text, "Check `.rulesrc.json` `tools` before adding, installing, or running language tooling.") {
+		// Drop stale Ballast-generated sections instead of preserving them like
+		// user-authored ones (for example the tool policy, which moved to the
+		// target manifest, and the pre-consolidation PR checklist).
+		if isSupersededSection(section.heading, section.text) {
 			continue
 		}
 		parts = append(parts, section.text)
