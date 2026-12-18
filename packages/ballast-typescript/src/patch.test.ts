@@ -174,26 +174,39 @@ Body.
         expect(merged).toContain('- Team invariant: keep it.');
       });
 
-      test('rewrites the legacy cursor description and keeps team frontmatter', () => {
-        const legacyCursor = `---
-description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR'
-alwaysApply: true
----
-
-Team body.
-`;
-        const merged = patchRuleContent(
-          legacyCursor,
-          buildContent('tasks', 'cursor', 'todo', 'typescript'),
-          'cursor'
-        );
-        expect(merged).not.toContain('triage before PR');
-        // The YAML writer may fold the long description across lines.
-        expect(merged.replace(/\n\s+/g, ' ')).toContain(
-          'consolidate it during the PR'
-        );
-        expect(merged).toContain('alwaysApply: true');
-      });
+      test.each([
+        [
+          'single line',
+          "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR'"
+        ],
+        [
+          'folded plain',
+          'description: Branch-local TODO tracking - manage tasks/todo.md and triage\n  before PR'
+        ],
+        [
+          'folded block',
+          'description: >-\n  Branch-local TODO tracking - manage tasks/todo.md and triage before\n  PR'
+        ],
+        [
+          'folded double-quoted',
+          "description: 'Branch-local TODO tracking - manage tasks/todo.md and\n  triage before PR'"
+        ]
+      ])(
+        'replaces a legacy cursor description written %s and keeps team frontmatter',
+        (_form, description) => {
+          const legacyCursor = `---\n${description}\nalwaysApply: true\n---\n\nTeam body.\n`;
+          const merged = patchRuleContent(
+            legacyCursor,
+            buildContent('tasks', 'cursor', 'todo', 'typescript'),
+            'cursor'
+          );
+          // The YAML writer may fold the long description across lines.
+          const flat = merged.replace(/\n\s+/g, ' ');
+          expect(flat).not.toContain('triage before PR');
+          expect(flat).toContain('consolidate it during the PR');
+          expect(merged).toContain('alwaysApply: true');
+        }
+      );
     });
 
     test('preserves a user-authored section that reuses the policy heading', () => {

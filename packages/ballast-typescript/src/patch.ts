@@ -57,6 +57,31 @@ function createSafeRecord(): Record<string, unknown> {
   return Object.create(null) as Record<string, unknown>;
 }
 
+// Frontmatter values Ballast once generated whose wording has since changed.
+// Compared on the decoded value with whitespace collapsed, so a description
+// that a YAML writer folded across lines, or wrote as a block scalar, still
+// matches and gives way to the canonical value.
+const SUPERSEDED_FRONTMATTER_VALUES: Readonly<
+  Record<string, readonly string[]>
+> = {
+  description: [
+    'Branch-local TODO tracking - manage tasks/todo.md and triage before PR'
+  ]
+};
+
+function collapseWhitespace(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+function isSupersededFrontmatterValue(key: string, value: unknown): boolean {
+  const legacy = SUPERSEDED_FRONTMATTER_VALUES[key];
+  return (
+    typeof value === 'string' &&
+    legacy !== undefined &&
+    legacy.includes(collapseWhitespace(value))
+  );
+}
+
 function mergeYamlValues(
   canonical: Record<string, unknown>,
   existing: Record<string, unknown>
@@ -72,6 +97,9 @@ function mergeYamlValues(
 
   for (const [key, existingValue] of Object.entries(existing)) {
     if (DANGEROUS_YAML_KEYS.has(key)) {
+      continue;
+    }
+    if (key in merged && isSupersededFrontmatterValue(key, existingValue)) {
       continue;
     }
     const canonicalValue = merged[key];

@@ -587,19 +587,35 @@ class PatchInstallTests(unittest.TestCase):
         self.assertIn("then delete the file before merge", merged)
         self.assertIn("- Team invariant: keep it.", merged)
 
-    def test_patch_rewrites_legacy_cursor_description(self) -> None:
-        legacy = (
-            "---\n"
-            "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR'\n"
-            "alwaysApply: true\n---\n\nTeam body.\n"
-        )
+    def test_patch_replaces_legacy_cursor_description_in_any_form(self) -> None:
         canonical = cli.build_content("tasks", "cursor", "python", "todo")
+        for form, description in (
+            (
+                "single line",
+                "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR'",
+            ),
+            (
+                "folded plain",
+                "description: Branch-local TODO tracking - manage tasks/todo.md and triage\n  before PR",
+            ),
+            (
+                "folded block",
+                "description: >-\n  Branch-local TODO tracking - manage tasks/todo.md and triage before\n  PR",
+            ),
+            (
+                "folded double-quoted",
+                'description: "Branch-local TODO tracking - manage tasks/todo.md and\n  triage before PR"',
+            ),
+        ):
+            with self.subTest(form=form):
+                legacy = f"---\n{description}\nalwaysApply: true\n---\n\nTeam body.\n"
 
-        merged = cli.patch_rule_content(legacy, canonical, "cursor")
+                merged = cli.patch_rule_content(legacy, canonical, "cursor")
 
-        self.assertNotIn("triage before PR", merged)
-        self.assertIn("consolidate it during the PR", merged)
-        self.assertIn("alwaysApply: true", merged)
+                flat = " ".join(merged.split())
+                self.assertNotIn("triage before PR", flat)
+                self.assertIn("consolidate it during the PR", flat)
+                self.assertIn("alwaysApply: true", merged)
 
     def test_patch_drops_stale_tool_policy_when_canonical_omits_it(self) -> None:
         existing = (

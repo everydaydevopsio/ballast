@@ -2340,6 +2340,36 @@ def merge_yaml_blocks(existing_block: str, canonical_block: str) -> str:
     return "\n".join(lines).rstrip()
 
 
+# Frontmatter values Ballast once generated whose wording has since changed.
+# They are compared on the decoded scalar with whitespace collapsed, so a value
+# a YAML writer folded across lines, or wrote as a block scalar, still matches
+# and gives way to the canonical value.
+SUPERSEDED_FRONTMATTER_VALUES: dict[str, tuple[str, ...]] = {
+    "description": (
+        "Branch-local TODO tracking - manage tasks/todo.md and triage before PR",
+    ),
+}
+
+
+def yaml_scalar_value(block_text: str) -> str:
+    """Loosely decode a top-level scalar block for comparison with legacy values."""
+    _, found, rest = block_text.partition(":")
+    if not found:
+        return ""
+    value = " ".join(rest.split())
+    for indicator in (">-", ">+", ">", "|-", "|+", "|"):
+        if value == indicator or value.startswith(indicator + " "):
+            value = value[len(indicator) :].strip()
+            break
+    if len(value) >= 2 and value[0] in "'\"" and value[-1] == value[0]:
+        value = value[1:-1]
+    return value
+
+
+def is_superseded_yaml_block(key: str, block_text: str) -> bool:
+    return yaml_scalar_value(block_text) in SUPERSEDED_FRONTMATTER_VALUES.get(key, ())
+
+
 def merge_yaml_mapping_content(existing_yaml: str, canonical_yaml: str) -> str | None:
     existing_preamble, existing_blocks = parse_top_level_yaml_blocks(existing_yaml)
     canonical_preamble, canonical_blocks = parse_top_level_yaml_blocks(canonical_yaml)
@@ -2351,7 +2381,9 @@ def merge_yaml_mapping_content(existing_yaml: str, canonical_yaml: str) -> str |
     merged_blocks: list[str] = []
 
     for key, block in canonical_blocks:
-        if key in existing_by_key:
+        if key in existing_by_key and not is_superseded_yaml_block(
+            key, existing_by_key[key]
+        ):
             merged_blocks.append(merge_yaml_blocks(existing_by_key[key], block))
         else:
             merged_blocks.append(block)

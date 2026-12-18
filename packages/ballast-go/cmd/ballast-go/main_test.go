@@ -3962,15 +3962,27 @@ func TestPatchRuleContentRewritesLegacyCoreInvariant(t *testing.T) {
 	}
 }
 
-func TestPatchRuleContentRewritesLegacyCursorDescription(t *testing.T) {
-	legacy := "---\n" + "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR'" + "\nalwaysApply: true\n---\n\nTeam body.\n"
-	merged := patchRuleContent(legacy, mustBuildContent(t, "tasks", "cursor", "todo"), "cursor")
-	if strings.Contains(merged, "triage before PR") {
-		t.Errorf("legacy cursor description survived")
-	}
-	for _, want := range []string{"consolidate it during the PR", "alwaysApply: true"} {
-		if !strings.Contains(merged, want) {
-			t.Errorf("merged cursor rule missing %q", want)
-		}
+func TestPatchRuleContentReplacesLegacyCursorDescriptionInAnyForm(t *testing.T) {
+	canonical := mustBuildContent(t, "tasks", "cursor", "todo")
+	for _, tc := range []struct{ form, description string }{
+		{"single line", "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR'"},
+		{"folded plain", "description: Branch-local TODO tracking - manage tasks/todo.md and triage\n  before PR"},
+		{"folded block", "description: >-\n  Branch-local TODO tracking - manage tasks/todo.md and triage before\n  PR"},
+		{"folded double-quoted", "description: \"Branch-local TODO tracking - manage tasks/todo.md and\n  triage before PR\""},
+	} {
+		t.Run(tc.form, func(t *testing.T) {
+			legacy := "---\n" + tc.description + "\nalwaysApply: true\n---\n\nTeam body.\n"
+			merged := patchRuleContent(legacy, canonical, "cursor")
+			flat := strings.Join(strings.Fields(merged), " ")
+			if strings.Contains(flat, "triage before PR") {
+				t.Errorf("legacy description survived:\n%s", merged)
+			}
+			if !strings.Contains(flat, "consolidate it during the PR") {
+				t.Errorf("canonical description missing:\n%s", merged)
+			}
+			if !strings.Contains(merged, "alwaysApply: true") {
+				t.Errorf("team frontmatter lost:\n%s", merged)
+			}
+		})
 	}
 }

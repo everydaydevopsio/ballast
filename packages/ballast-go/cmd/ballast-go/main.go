@@ -1953,6 +1953,44 @@ func mergeYAMLBlocks(existingBlock, canonicalBlock string) string {
 	return strings.TrimRight(strings.Join(lines, "\n"), "\n")
 }
 
+// supersededFrontmatterValues lists frontmatter values Ballast once generated
+// whose wording has since changed. They are compared on the decoded scalar
+// with whitespace collapsed, so a value a YAML writer folded across lines, or
+// wrote as a block scalar, still matches and gives way to the canonical value.
+var supersededFrontmatterValues = map[string][]string{
+	"description": {"Branch-local TODO tracking - manage tasks/todo.md and triage before PR"},
+}
+
+// yamlScalarValue decodes a top-level scalar block ("key: value" with any
+// continuation lines, quotes, or a folded/literal block indicator) to its
+// value with whitespace collapsed. It is deliberately loose: it is only used
+// to compare against known legacy values.
+func yamlScalarValue(blockText string) string {
+	_, rest, found := strings.Cut(blockText, ":")
+	if !found {
+		return ""
+	}
+	value := strings.Join(strings.Fields(rest), " ")
+	for _, indicator := range []string{">-", ">+", ">", "|-", "|+", "|"} {
+		if strings.HasPrefix(value, indicator+" ") || value == indicator {
+			value = strings.TrimSpace(strings.TrimPrefix(value, indicator))
+			break
+		}
+	}
+	if len(value) >= 2 && (value[0] == '\'' || value[0] == '"') && value[len(value)-1] == value[0] {
+		value = value[1 : len(value)-1]
+	}
+	return value
+}
+
+func isSupersededYAMLBlock(key, blockText string) bool {
+	legacy, ok := supersededFrontmatterValues[key]
+	if !ok {
+		return false
+	}
+	return slices.Contains(legacy, yamlScalarValue(blockText))
+}
+
 func mergeYAMLMappingContent(existingYAML, canonicalYAML string) (string, bool) {
 	existingPreamble, existingBlocks := parseTopLevelYAMLBlocks(existingYAML)
 	canonicalPreamble, canonicalBlocks := parseTopLevelYAMLBlocks(canonicalYAML)
@@ -1975,7 +2013,7 @@ func mergeYAMLMappingContent(existingYAML, canonicalYAML string) (string, bool) 
 	}
 	for _, block := range canonicalBlocks {
 		canonicalKeys[block.key] = struct{}{}
-		if existing, ok := existingByKey[block.key]; ok {
+		if existing, ok := existingByKey[block.key]; ok && !isSupersededYAMLBlock(block.key, existing) {
 			parts = append(parts, mergeYAMLBlocks(existing, block.text))
 		} else {
 			parts = append(parts, block.text)
