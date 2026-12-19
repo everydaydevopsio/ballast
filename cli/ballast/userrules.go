@@ -208,6 +208,9 @@ func preflightRulesProviders() error {
 		if info.Mode()&os.ModeSymlink != 0 {
 			continue
 		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("provider path is not a regular file: %s", path)
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
@@ -319,7 +322,11 @@ func runUserRules(args []string) int {
 			failed = true
 			continue
 		}
-		if err := writeFileAtomic(path, []byte(updated), 0o644); err != nil {
+		mode := os.FileMode(0o600)
+		if statErr == nil && !legacy {
+			mode = info.Mode().Perm()
+		}
+		if err := writeFileAtomic(path, []byte(updated), mode); err != nil {
 			fmt.Println(err)
 			failed = true
 			continue

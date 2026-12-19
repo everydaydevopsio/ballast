@@ -147,6 +147,42 @@ func TestUserRulesDefaultHomesAndWindowsImport(t *testing.T) {
 	}
 }
 
+func TestUserRulesPreservesPrivateProviderFileMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits")
+	}
+	_, claude, codex := rulesTestHomes(t)
+	claudePath := filepath.Join(claude, "CLAUDE.md")
+	if err := os.MkdirAll(claude, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(claudePath, []byte("private preferences\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := run([]string{"user-rules", "install"}); code != 0 {
+		t.Fatal(code)
+	}
+	if code := run([]string{"user-rules", "install"}); code != 0 {
+		t.Fatal(code)
+	}
+	for _, path := range []string{claudePath, filepath.Join(codex, "AGENTS.md")} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Fatalf("%s permissions widened to %04o", path, got)
+		}
+	}
+	if code := run([]string{"user-rules", "remove"}); code != 0 {
+		t.Fatal(code)
+	}
+	info, err := os.Stat(claudePath)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("private mode after uninstall: %v, %v", info, err)
+	}
+}
+
 func TestUserRulesPreservesUnrelatedSymlinkAndRejectsRelativeDataHome(t *testing.T) {
 	data, claude, codex := rulesTestHomes(t)
 	path := filepath.Join(codex, "AGENTS.md")
