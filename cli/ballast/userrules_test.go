@@ -233,7 +233,7 @@ func TestUserRulesAuditGenericAndProjectGaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	output = captureStdout(t, func() { run([]string{"user-rules", "audit"}) })
-	if !strings.Contains(output, "project security mapping: configured (9/9 topics") {
+	if !strings.Contains(output, "project security mapping: documented (9/9 topics") || !strings.Contains(output, "concrete control unknown") {
 		t.Fatal(output)
 	}
 	_ = data

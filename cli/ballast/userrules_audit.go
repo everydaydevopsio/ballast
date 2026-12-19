@@ -44,10 +44,12 @@ func auditUserRules(dir string) int {
 		}
 		fmt.Println()
 	}
+	referenceIssues := 0
 	for _, target := range userSkillTargets {
 		path, pathErr := rulesProviderPath(target)
 		if pathErr != nil {
 			fmt.Printf("%s reference: inaccessible (%v)\n", target, pathErr)
+			referenceIssues++
 			continue
 		}
 		data, readErr := os.ReadFile(path)
@@ -69,6 +71,9 @@ func auditUserRules(dir string) int {
 			state += " (version " + rulesReferenceVersion(string(data)) + ")"
 		}
 		fmt.Printf("%s reference: %s (%s)\n", target, state, path)
+		if !strings.HasPrefix(state, "configured") {
+			referenceIssues++
+		}
 		if target == "codex" {
 			override := filepath.Join(filepath.Dir(path), "AGENTS.override.md")
 			if info, err := os.Stat(override); err == nil && info.Size() > 0 {
@@ -77,6 +82,9 @@ func auditUserRules(dir string) int {
 		}
 	}
 	fmt.Println("observed-compliance: unknown (no live provider session evidence)")
+	if missing+outdated+drifted+referenceIssues > 0 {
+		fmt.Println("remediation: review ballast user-rules install; preserve edited files and resolve drift before update")
+	}
 	cwd, err := os.Getwd()
 	if err != nil {
 		fmt.Printf("project: unknown (%v)\n", err)
@@ -110,9 +118,6 @@ func auditUserRules(dir string) int {
 		}
 	}
 	auditProjectSecurity(cwd, true)
-	if missing+outdated+drifted > 0 {
-		fmt.Println("remediation: review ballast user-rules install; preserve edited files and resolve drift before update")
-	}
 	return 0
 }
 
@@ -181,7 +186,7 @@ func auditProjectSecurity(cwd string, ballastConfigured bool) {
 		}
 		if foundPath != "" {
 			covered++
-			fmt.Printf("project security %s: configured (%s); effectiveness unknown\n", category.name, foundPath)
+			fmt.Printf("project security %s: guidance found (%s); concrete control unknown\n", category.name, foundPath)
 		} else {
 			fmt.Printf("project security %s: unmapped or not applicable; assess risk\n", category.name)
 		}
@@ -191,7 +196,7 @@ func auditProjectSecurity(cwd string, ballastConfigured bool) {
 		state = "missing"
 	}
 	if covered == len(categories) {
-		state = "configured"
+		state = "documented"
 	}
 	fmt.Printf("project security mapping: %s (%d/%d topics); control effectiveness unknown until checks are observed\n", state, covered, len(categories))
 	fmt.Println("project check results: unknown (read-only audit did not execute tests or CI)")
