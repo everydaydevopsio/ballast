@@ -156,16 +156,32 @@ func validateSetupHome(target string) error {
 
 func printSetupStatus(target, cli, executable string, launcherErr error) {
 	path, err := rulesProviderPath(target)
+	referenceState := "unknown"
 	if err != nil {
-		fmt.Printf("%s: SDLC rules unknown (%v)\n", target, err)
+		fmt.Printf("%s: SDLC reference unknown (%v)\n", target, err)
 	} else if data, err := os.ReadFile(path); errors.Is(err, os.ErrNotExist) {
-		fmt.Printf("%s: SDLC rules missing\n", target)
+		referenceState = "missing"
+		fmt.Printf("%s: SDLC reference missing\n", target)
 	} else if err != nil {
-		fmt.Printf("%s: SDLC rules inaccessible (%v)\n", target, err)
+		referenceState = "inaccessible"
+		fmt.Printf("%s: SDLC reference inaccessible (%v)\n", target, err)
 	} else {
-		_, _, state := rulesBlockState(string(data))
-		fmt.Printf("%s: SDLC rules %s\n", target, state)
+		_, _, referenceState = rulesBlockState(string(data))
+		if referenceState == "configured" {
+			if dir, err := userRulesDir(); err != nil || !strings.Contains(string(data), rulesBlock(target, filepath.Join(dir, "AGENTS.md"))) {
+				referenceState = "drifted"
+			}
+		}
+		fmt.Printf("%s: SDLC reference %s\n", target, referenceState)
 	}
+	bundleState := "unknown"
+	if dir, err := userRulesDir(); err == nil {
+		bundleState = userRulesBundleState(dir)
+	}
+	if referenceState != "configured" && bundleState == "configured" {
+		bundleState = "unknown (provider reference " + referenceState + ")"
+	}
+	fmt.Printf("%s: SDLC rules %s\n", target, bundleState)
 	path, err = userSkillPath(target)
 	if err == nil {
 		exists, managed, installedVersion, readErr := readUserSkill(path)
@@ -202,6 +218,9 @@ func ensureSetupMCP(target, cli, executable string) (string, error) {
 	}
 	if state == "conflict" {
 		return state, errors.New("existing Ballast MCP entry has a different command; preserved")
+	}
+	if state == "disabled" {
+		return state, errors.New("Ballast MCP entry is disabled in Codex; enable it in Codex configuration and retry setup")
 	}
 	configPath, err := setupMCPConfigPath(target)
 	if err != nil {
@@ -274,6 +293,7 @@ func setupMCPState(target, cli, executable string) (string, error) {
 	}
 	var servers []struct {
 		Name      string `json:"name"`
+		Enabled   *bool  `json:"enabled"`
 		Transport struct {
 			Type    string   `json:"type"`
 			Command string   `json:"command"`
@@ -286,6 +306,12 @@ func setupMCPState(target, cli, executable string) (string, error) {
 	for _, server := range servers {
 		if server.Name == "ballast" {
 			if server.Transport.Type == "stdio" && server.Transport.Command == executable && slices.Equal(server.Transport.Args, []string{"mcp", "serve"}) {
+				if server.Enabled == nil {
+					return "unknown", errors.New("Codex did not report whether Ballast MCP is enabled")
+				}
+				if !*server.Enabled {
+					return "disabled", nil
+				}
 				return "configured", nil
 			}
 			return "conflict", nil

@@ -44,6 +44,32 @@ func installedRulesVersion(data []byte) string {
 	return strings.SplitN(strings.TrimPrefix(line, rulesFileMarker), " ", 2)[0]
 }
 
+func userRulesBundleState(dir string) string {
+	names, err := rulesFileNames()
+	if err != nil {
+		return "unknown"
+	}
+	for _, name := range names {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if errors.Is(err, os.ErrNotExist) {
+			return "missing (" + name + ")"
+		}
+		if err != nil {
+			return "inaccessible (" + name + ")"
+		}
+		if !managedRulesFile(data) {
+			return "drifted (" + name + ")"
+		}
+		if compareUserSkillVersion(installedRulesVersion(data)) < 0 {
+			return "outdated (" + name + ")"
+		}
+		if compareUserSkillVersion(installedRulesVersion(data)) > 0 {
+			return "newer (" + name + ")"
+		}
+	}
+	return "configured"
+}
+
 func userRulesDir() (string, error) {
 	if dir := os.Getenv("XDG_DATA_HOME"); dir != "" {
 		if !filepath.IsAbs(dir) {

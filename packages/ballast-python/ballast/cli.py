@@ -2488,7 +2488,7 @@ SUPERSEDED_RULE_LINES: tuple[tuple[str, str], ...] = (
     ),
     (
         "- **Branch TODO triage**: track branch work in `tasks/todo.md`; before creating a PR, resolve, promote (to the configured task system), or remove every unchecked item.",
-        "- **Branch TODO consolidation**: track branch work in `tasks/todo.md`, one per branch; during the PR, resolve, promote (to the configured task system), or remove every unchecked item, then delete the file before merge.",
+        "- **Branch TODO consolidation**: track branch work in `tasks/todo.md`, one per branch; during the PR, resolve or remove obsolete items, promote still-relevant work to the configured tracker or an approved durable project artifact when no tracker is configured, retain the TODO until recorded, then delete the file before merge.",
     ),
     (
         "**Severity:** <Critical|High|Medium|Low>",

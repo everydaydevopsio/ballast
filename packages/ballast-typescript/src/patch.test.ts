@@ -170,6 +170,10 @@ Body.
         );
         expect(merged).not.toContain('Branch TODO triage');
         expect(merged).toContain('**Branch TODO consolidation**');
+        expect(merged).toContain(
+          'approved durable project artifact when no tracker is configured'
+        );
+        expect(merged).toContain('retain the TODO until recorded');
         expect(merged).toContain('then delete the file before merge');
         expect(merged).toContain('- Team invariant: keep it.');
       });

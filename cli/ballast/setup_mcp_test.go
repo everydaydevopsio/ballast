@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,12 +16,19 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("BALLAST_MCP_TEST_NOISY") == "1" {
+		_, _ = os.Stdout.Write(bytes.Repeat([]byte("x"), 128*1024))
+		os.Exit(0)
+	}
 	if os.Getenv("BALLAST_MCP_TEST_GRANDCHILD") == "1" {
 		time.Sleep(500 * time.Millisecond)
 		_ = os.WriteFile(os.Getenv("BALLAST_MCP_TEST_MARKER"), []byte("survived"), 0o600)
 		os.Exit(0)
 	}
 	if os.Getenv("BALLAST_MCP_TEST_CHILD") == "1" {
+		if marker := os.Getenv("BALLAST_MCP_TEST_STARTED"); marker != "" {
+			_ = os.WriteFile(marker, []byte("started"), 0o600)
+		}
 		child := exec.Command(os.Args[0], "mcp", "grandchild")
 		child.Env = append(os.Environ(), "BALLAST_MCP_TEST_CHILD=0", "BALLAST_MCP_TEST_GRANDCHILD=1")
 		child.Stdout, child.Stderr = os.Stdout, os.Stderr
@@ -33,6 +42,82 @@ func TestMain(m *testing.M) {
 		os.Exit(run(os.Args[1:]))
 	}
 	os.Exit(m.Run())
+}
+
+func TestMCPCancellationStopsInFlightApply(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("child process test uses Unix process groups")
+	}
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	started := filepath.Join(root, "started")
+	survived := filepath.Join(root, "survived")
+	t.Setenv("BALLAST_MCP_TEST_CHILD", "1")
+	t.Setenv("BALLAST_MCP_TEST_STARTED", started)
+	t.Setenv("BALLAST_MCP_TEST_MARKER", survived)
+	requestReader, requestWriter := io.Pipe()
+	responseReader, responseWriter := io.Pipe()
+	finished := make(chan error, 1)
+	go func() { finished <- serveMCP(requestReader, responseWriter); _ = responseWriter.Close() }()
+	responses := bufio.NewScanner(responseReader)
+	if _, err := io.WriteString(requestWriter, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n"); err != nil {
+		t.Fatal(err)
+	}
+	if !responses.Scan() {
+		t.Fatal("no initialize response")
+	}
+	args, err := json.Marshal(mcpToolArgs{Root: root, Action: "install", Targets: []string{"codex"}, Confirm: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ballast_apply","arguments":` + string(args) + `}}` + "\n"
+	if _, err := io.WriteString(requestWriter, request); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("installer did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := io.WriteString(requestWriter, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":2}}\n"); err != nil {
+		t.Fatal(err)
+	}
+	response := make(chan string, 1)
+	go func() {
+		if responses.Scan() {
+			response <- responses.Text()
+		} else {
+			response <- ""
+		}
+	}()
+	select {
+	case text := <-response:
+		if !strings.Contains(text, `"isError":true`) {
+			t.Fatalf("cancelled apply reported success: %s", text)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancelled apply did not stop promptly")
+	}
+	_ = requestWriter.Close()
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("MCP server did not exit")
+	}
+	time.Sleep(550 * time.Millisecond)
+	if _, err := os.Stat(survived); !os.IsNotExist(err) {
+		t.Fatalf("cancelled child continued writing: %v", err)
+	}
 }
 
 func TestMCPTimeoutStopsChildInstaller(t *testing.T) {
@@ -56,6 +141,77 @@ func TestMCPTimeoutStopsChildInstaller(t *testing.T) {
 	time.Sleep(550 * time.Millisecond)
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("grandchild continued after timeout: %v", err)
+	}
+}
+
+func TestMCPSubprocessOutputIsBounded(t *testing.T) {
+	t.Setenv("BALLAST_MCP_TEST_NOISY", "1")
+	output, err := executeMCPCLI(t.TempDir(), "version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(output) > 33*1024 || !strings.HasSuffix(output, "[output truncated]") {
+		t.Fatalf("subprocess output was not bounded: %d bytes", len(output))
+	}
+}
+
+func TestSetupReportsDisabledCodexMCPWithoutReplacingIt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake provider executable uses POSIX shell")
+	}
+	bin := t.TempDir()
+	cli := filepath.Join(bin, "codex")
+	stateFile := filepath.Join(bin, "servers.json")
+	added := filepath.Join(bin, "added")
+	launcher := filepath.Join(bin, "ballast")
+	server := []map[string]any{{"name": "ballast", "enabled": false, "disabled_reason": "user disabled", "transport": map[string]any{"type": "stdio", "command": launcher, "args": []string{"mcp", "serve"}}}}
+	data, err := json.Marshal(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stateFile, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nif [ \"$2\" = list ]; then cat \"$BALLAST_CODEX_MCP_STATE\"; exit 0; fi\nif [ \"$2\" = add ]; then touch \"$BALLAST_CODEX_MCP_ADDED\"; exit 0; fi\nexit 1\n"
+	if err := os.WriteFile(cli, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BALLAST_CODEX_MCP_STATE", stateFile)
+	t.Setenv("BALLAST_CODEX_MCP_ADDED", added)
+	if state, err := setupMCPState("codex", cli, launcher); err != nil || state != "disabled" {
+		t.Fatalf("disabled state: %s %v", state, err)
+	}
+	if state, err := ensureSetupMCP("codex", cli, launcher); state != "disabled" || err == nil {
+		t.Fatalf("disabled entry was treated as success: %s %v", state, err)
+	}
+	if _, err := os.Stat(added); !os.IsNotExist(err) {
+		t.Fatal("disabled entry was replaced")
+	}
+}
+
+func TestSetupStatusDetectsMissingAndDamagedBundle(t *testing.T) {
+	data, _, _ := rulesTestHomes(t)
+	if code := run([]string{"user-rules", "install"}); code != 0 {
+		t.Fatal(code)
+	}
+	core := filepath.Join(data, "ballast", "sdlc", "AGENTS.md")
+	if output := captureStdout(t, func() { printSetupStatus("codex", "missing-codex", "missing-ballast", nil) }); !strings.Contains(output, "SDLC rules configured") {
+		t.Fatalf("healthy bundle not recognized: %s", output)
+	}
+	if err := os.Remove(core); err != nil {
+		t.Fatal(err)
+	}
+	if output := captureStdout(t, func() { printSetupStatus("codex", "missing-codex", "missing-ballast", nil) }); !strings.Contains(output, "SDLC reference configured") || !strings.Contains(output, "SDLC rules missing") {
+		t.Fatalf("missing bundle concealed: %s", output)
+	}
+	if err := installRulesFiles(filepath.Dir(core)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(core, []byte("edited"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if output := captureStdout(t, func() { printSetupStatus("codex", "missing-codex", "missing-ballast", nil) }); !strings.Contains(output, "SDLC rules drifted") {
+		t.Fatalf("damaged bundle concealed: %s", output)
 	}
 }
 
@@ -131,7 +287,7 @@ if [ "$1" = mcp ] && [ "$2" = list ]; then
   exit 0
 fi
 if [ "$1" = mcp ] && [ "$2" = add ]; then
-  printf '[{"name":"ballast","transport":{"type":"stdio","command":"%s","args":["mcp","serve"]}}]' "$BALLAST_TEST_EXEC" > "$BALLAST_CODEX_MCP_STATE"
+	  printf '[{"name":"ballast","enabled":true,"transport":{"type":"stdio","command":"%s","args":["mcp","serve"]}}]' "$BALLAST_TEST_EXEC" > "$BALLAST_CODEX_MCP_STATE"
   exit 0
 fi
 exit 1

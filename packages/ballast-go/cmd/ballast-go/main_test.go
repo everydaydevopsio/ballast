@@ -3975,7 +3975,7 @@ func TestPatchRuleContentRewritesLegacyCoreInvariant(t *testing.T) {
 	if strings.Contains(merged, "Branch TODO triage") {
 		t.Errorf("legacy core invariant survived")
 	}
-	for _, want := range []string{"**Branch TODO consolidation**", "then delete the file before merge", "- Team invariant: keep it."} {
+	for _, want := range []string{"**Branch TODO consolidation**", "approved durable project artifact when no tracker is configured", "retain the TODO until recorded", "then delete the file before merge", "- Team invariant: keep it."} {
 		if !strings.Contains(merged, want) {
 			t.Errorf("merged core rule missing %q", want)
 		}

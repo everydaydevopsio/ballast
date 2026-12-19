@@ -584,6 +584,10 @@ class PatchInstallTests(unittest.TestCase):
 
         self.assertNotIn("Branch TODO triage", merged)
         self.assertIn("**Branch TODO consolidation**", merged)
+        self.assertIn(
+            "approved durable project artifact when no tracker is configured", merged
+        )
+        self.assertIn("retain the TODO until recorded", merged)
         self.assertIn("then delete the file before merge", merged)
         self.assertIn("- Team invariant: keep it.", merged)
 

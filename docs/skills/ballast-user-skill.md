@@ -68,9 +68,9 @@ Install the ballast user skill: ballast user-skill install --target codex
 Update the ballast user skill: ballast user-skill install --target claude
 ```
 
-The section is informational: `doctor --fix` does not write to your agent config. The repository `ballast-audit` skill runs those commands for you as part of an audit.
+The section is informational: `doctor --fix` does not write to your agent config. Audits are read only and report any install or update commands as remediation for a person or authorized agent to review.
 
-The installed file carries a `<!-- ballast-user-skill version=... -->` marker. `install` overwrites only files with that marker; if a different skill named `ballast` already exists, it refuses unless you pass `--force`. `remove` deletes only the marked `SKILL.md`, keeps any other files in the skill directory, and removes the directory only when it is left empty. A copy newer than the running CLI is reported as `newer than running` and never gets an update hint, and `install` refuses to replace it unless you pass `--force`, so an older wrapper cannot downgrade it by accident. Writes go to a temporary file that is renamed into place, so a failed install leaves the previous skill intact.
+The installed file carries a version marker and a SHA-256 checksum. `install` verifies both before replacing a managed skill. Edited, legacy marker-only, or unrelated files are preserved and require review before `ballast user-skill install --force`; use that override only after checking the existing content. `remove` deletes only a verified managed `SKILL.md`; handle preserved files manually if removal is intended. Other files in the skill directory remain. A copy newer than the running CLI is reported as `newer than running` and never gets an update hint, and `install` refuses to replace it unless you pass `--force`, so an older wrapper cannot downgrade it by accident. Writes go to a temporary file that is renamed into place, so a failed install leaves the previous skill intact.
 
 ## Relationship to repository skills
 
@@ -81,7 +81,7 @@ The installed file carries a `<!-- ballast-user-skill version=... -->` marker. `
 | Works before Ballast is installed | yes | no |
 | Covers | install, manage, rule compliance, upstream feedback | audit and repair of an existing installation |
 
-The user skill delegates to `ballast-audit` during a health check when the repository has it. A health check is report-only, so it skips the audit's user-skill install step and lists any `ballast user-skill install` command doctor prints as a remediation instead.
+The user skill delegates to `ballast-audit` during a health check when the repository has it, including its setup and skill-integrity checks. A health check is report-only: any `ballast user-skill install` command is listed as reviewed remediation rather than executed.
 
 ## Source
 

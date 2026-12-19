@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -56,11 +57,62 @@ func serveMCP(input io.Reader, output io.Writer) error {
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	writer := bufio.NewWriter(output)
 	defer writer.Flush()
+	type incoming struct {
+		request mcpRequest
+		ctx     context.Context
+		invalid bool
+	}
+	events := make(chan incoming, 256)
+	active := map[string]context.CancelFunc{}
+	var activeMu sync.Mutex
+	go func() {
+		defer close(events)
+		for scanner.Scan() {
+			var request mcpRequest
+			err := json.Unmarshal(scanner.Bytes(), &request)
+			if err == nil && request.JSONRPC == "2.0" && request.Method == "notifications/cancelled" {
+				var params struct {
+					RequestID json.RawMessage `json:"requestId"`
+				}
+				if json.Unmarshal(request.Params, &params) == nil {
+					activeMu.Lock()
+					if cancel := active[string(params.RequestID)]; cancel != nil {
+						cancel()
+					}
+					activeMu.Unlock()
+				}
+				continue
+			}
+			event := incoming{request: request, invalid: err != nil || request.JSONRPC != "2.0" || request.Method == ""}
+			if !event.invalid && len(request.ID) > 0 && request.Method == "tools/call" {
+				ctx, cancel := context.WithCancel(context.Background())
+				event.ctx = ctx
+				activeMu.Lock()
+				if active[string(request.ID)] != nil {
+					event.invalid = true
+					cancel()
+				} else {
+					active[string(request.ID)] = cancel
+				}
+				activeMu.Unlock()
+			}
+			events <- event
+		}
+		// A closed stdio pipe means the client no longer wants an in-flight
+		// mutation. Finite test readers are allowed to drain queued requests.
+		switch input.(type) {
+		case *os.File, *io.PipeReader:
+			activeMu.Lock()
+			for _, cancel := range active {
+				cancel()
+			}
+			activeMu.Unlock()
+		}
+	}()
 	initialized := false
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		var request mcpRequest
-		if err := json.Unmarshal(line, &request); err != nil || request.JSONRPC != "2.0" || request.Method == "" {
+	for event := range events {
+		request := event.request
+		if event.invalid {
 			if err := writeMCP(writer, nil, nil, -32700, "invalid JSON-RPC message"); err != nil {
 				return err
 			}
@@ -98,11 +150,20 @@ func serveMCP(input io.Reader, output io.Writer) error {
 				return err
 			}
 		case "tools/call":
+			deferCancel := func() {
+				activeMu.Lock()
+				if cancel := active[string(request.ID)]; cancel != nil {
+					cancel()
+					delete(active, string(request.ID))
+				}
+				activeMu.Unlock()
+			}
 			var call struct {
 				Name      string          `json:"name"`
 				Arguments json.RawMessage `json:"arguments"`
 			}
 			if err := json.Unmarshal(request.Params, &call); err != nil || call.Name == "" {
+				deferCancel()
 				if err := writeMCP(writer, request.ID, nil, -32602, "invalid tool call"); err != nil {
 					return err
 				}
@@ -110,12 +171,14 @@ func serveMCP(input io.Reader, output io.Writer) error {
 			}
 			var args mcpToolArgs
 			if err := json.Unmarshal(call.Arguments, &args); err != nil {
+				deferCancel()
 				if err := writeMCP(writer, request.ID, nil, -32602, "invalid tool arguments"); err != nil {
 					return err
 				}
 				continue
 			}
-			value, toolErr := callBallastMCP(call.Name, args)
+			value, toolErr := callBallastMCPContext(event.ctx, call.Name, args)
+			deferCancel()
 			result := map[string]any{"content": []map[string]string{{"type": "text", "text": value}}, "isError": toolErr != nil}
 			if toolErr != nil {
 				result["content"] = []map[string]string{{"type": "text", "text": toolErr.Error()}}
@@ -173,6 +236,10 @@ func ballastMCPTools() []map[string]any {
 }
 
 func callBallastMCP(name string, args mcpToolArgs) (string, error) {
+	return callBallastMCPContext(nil, name, args)
+}
+
+func callBallastMCPContext(ctx context.Context, name string, args mcpToolArgs) (string, error) {
 	if !slices.Contains([]string{"ballast_inspect", "ballast_status", "ballast_audit", "ballast_plan", "ballast_apply"}, name) {
 		return "", fmt.Errorf("unknown Ballast tool: %s", name)
 	}
@@ -181,7 +248,7 @@ func callBallastMCP(name string, args mcpToolArgs) (string, error) {
 		return "", err
 	}
 	if name == "ballast_audit" {
-		result, err := mcpInvokeCLI(root, "user-rules", "audit")
+		result, err := invokeMCPCLI(ctx, root, "user-rules", "audit")
 		if err != nil {
 			return "", err
 		}
@@ -343,7 +410,7 @@ func callBallastMCP(name string, args mcpToolArgs) (string, error) {
 		default:
 			return "", errors.New("action must be install, upgrade, or configure")
 		}
-		if _, err := mcpInvokeCLI(root, command...); err != nil {
+		if _, err := invokeMCPCLI(ctx, root, command...); err != nil {
 			return "", err
 		}
 		updated, err := loadDoctorConfig(root)
@@ -387,7 +454,17 @@ func redactMCPAuditPaths(report string) string {
 }
 
 var mcpInvokeCLI = executeMCPCLI
-var mcpCLITimeout = 2 * time.Minute
+
+func invokeMCPCLI(ctx context.Context, root string, args ...string) (string, error) {
+	if ctx == nil { // direct CLI/test path
+		return mcpInvokeCLI(root, args...)
+	}
+	return executeMCPCLIContext(ctx, root, args...)
+}
+
+// Codex's default MCP tool timeout is 60 seconds. Finish or cancel before
+// the client gives up, including on a cold local backend installation.
+var mcpCLITimeout = 50 * time.Second
 
 var mcpName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
 
@@ -510,11 +587,15 @@ func preflightMCPWrites(root string) error {
 }
 
 func executeMCPCLI(root string, args ...string) (string, error) {
+	return executeMCPCLIContext(context.Background(), root, args...)
+}
+
+func executeMCPCLIContext(parent context.Context, root string, args ...string) (string, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), mcpCLITimeout)
+	ctx, cancel := context.WithTimeout(parent, mcpCLITimeout)
 	defer cancel()
 	command := exec.CommandContext(ctx, executable, args...)
 	command.Dir = root
@@ -535,20 +616,24 @@ func executeMCPCLI(root string, args ...string) (string, error) {
 }
 
 type boundedMCPOutput struct {
-	bytes.Buffer
+	buffer    bytes.Buffer
 	limit     int
 	truncated bool
 }
+
+func (output *boundedMCPOutput) Len() int { return output.buffer.Len() }
+
+func (output *boundedMCPOutput) String() string { return output.buffer.String() }
 
 func (output *boundedMCPOutput) Write(data []byte) (int, error) {
 	length := len(data)
 	if remaining := output.limit - output.Len(); remaining > 0 {
 		if remaining < length {
-			_, _ = output.Buffer.Write(data[:remaining])
+			_, _ = output.buffer.Write(data[:remaining])
 			output.truncated = true
 			return length, nil
 		}
-		_, _ = output.Buffer.Write(data)
+		_, _ = output.buffer.Write(data)
 	} else if length > 0 {
 		output.truncated = true
 	}

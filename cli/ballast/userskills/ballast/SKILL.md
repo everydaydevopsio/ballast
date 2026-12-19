@@ -144,7 +144,7 @@ Two layers. Do both, then report once.
   ```
 
   `drifted` is a hand edit, `stale` is no longer in the active config, and `unowned` predates ownership markers and no refresh will touch it.
-- If the repository has the `ballast-audit` skill, run it for its repository checks (stale, unowned, oversized, and irrelevant rules and skills, and the narrowest config) but **skip its step 0b**: a health check never installs or updates the user skill. Instead, copy the `User skill (ballast):` section from `ballast doctor` into the report and list any printed `ballast user-skill install ...` command as a remediation for the user to run.
+- If the repository has the `ballast-audit` skill, run all of its read-only checks, including setup and management-skill integrity in step 0b. Treat any install or update command it prints as a remediation to review, not as an audit action.
 
 ### 3b. Is the repository following the rules?
 
