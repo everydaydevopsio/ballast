@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func rulesTestHomes(t *testing.T) (string, string, string) {
@@ -143,7 +144,7 @@ func TestUserRulesFreshRepeatAndRemove(t *testing.T) {
 
 func TestUserRulesMigratesLegacyDotfilesLink(t *testing.T) {
 	_, claude, codex := rulesTestHomes(t)
-	old := filepath.Join(t.TempDir(), "agents")
+	old := filepath.Join(t.TempDir(), "dotfiles", "agents")
 	if err := os.MkdirAll(old, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -171,6 +172,68 @@ func TestUserRulesMigratesLegacyDotfilesLink(t *testing.T) {
 	body, _ := os.ReadFile(oldFile)
 	if string(body) != "# Global Agent Rules\nold\n" {
 		t.Fatal("legacy source changed")
+	}
+}
+
+func TestUserRulesPreservesUnrelatedAgentSymlink(t *testing.T) {
+	data, claude, _ := rulesTestHomes(t)
+	old := filepath.Join(t.TempDir(), "personal", "agents")
+	if err := os.MkdirAll(old, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldFile := filepath.Join(old, "AGENTS.md")
+	if err := os.WriteFile(oldFile, []byte("# Global Agent Rules\nCustom instructions.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(claude, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	provider := filepath.Join(claude, "CLAUDE.md")
+	if err := os.Symlink(oldFile, provider); err != nil {
+		t.Fatal(err)
+	}
+	if code := run([]string{"user-rules", "install"}); code == 0 {
+		t.Fatal("unrelated symlink was migrated")
+	}
+	if info, err := os.Lstat(provider); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("unrelated symlink changed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(data, "ballast", "sdlc", "AGENTS.md")); !os.IsNotExist(err) {
+		t.Fatalf("bundle installed after preflight failure: %v", err)
+	}
+}
+
+func TestUserRulesLockSerializesWriters(t *testing.T) {
+	data, _, _ := rulesTestHomes(t)
+	dir := filepath.Join(data, "ballast", "sdlc")
+	firstUnlock, err := lockUserRules(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered := make(chan struct{})
+	finished := make(chan error, 1)
+	go func() {
+		close(entered)
+		unlock, err := lockUserRules(dir)
+		if err == nil {
+			unlock()
+		}
+		finished <- err
+	}()
+	<-entered
+	select {
+	case err := <-finished:
+		t.Fatalf("second writer entered before first released lock: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	firstUnlock()
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("second writer did not acquire released lock")
 	}
 }
 

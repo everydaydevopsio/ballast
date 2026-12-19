@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -577,6 +578,61 @@ func TestMCPPlanInstallConfigureAndUpgradeContracts(t *testing.T) {
 	}
 	if _, err := callBallastMCP("ballast_apply", mcpToolArgs{Root: root, Action: "configure", Targets: []string{"claude"}, Agents: []string{"--force"}, Confirm: true, AllowExisting: true}); err == nil {
 		t.Fatal("flag-like agent name accepted")
+	}
+}
+
+func TestMCPConfigurePreservesSkillOnlyInstallAndRefreshesResult(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(root, ".rulesrc.json")
+	if err := os.WriteFile(config, []byte(`{"targets":["codex"],"languages":["go"],"paths":{"go":["."]},"agents":[],"skills":["ballast-audit"],"taskSystem":"none","deploymentModel":"none","ballastVersion":"5.24.0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	previous := mcpInvokeCLI
+	t.Cleanup(func() { mcpInvokeCLI = previous })
+	mcpInvokeCLI = func(_ string, args ...string) (string, error) {
+		if slices.Contains(args, "--agent") {
+			t.Fatalf("skill-only configuration acquired rules: %v", args)
+		}
+		if !slices.Contains(args, "--skill") {
+			t.Fatalf("skill-only configuration lost skills: %v", args)
+		}
+		if err := os.WriteFile(config, []byte(`{"targets":["codex","claude"],"languages":["go"],"paths":{"go":["."]},"agents":[],"skills":["ballast-audit"],"taskSystem":"jira","deploymentModel":"none","ballastVersion":"6.0.0"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return "ok", nil
+	}
+	result, err := callBallastMCP("ballast_apply", mcpToolArgs{Root: root, Action: "configure", Targets: []string{"claude"}, TaskSystem: "jira", Confirm: true, AllowExisting: true})
+	if err != nil || !strings.Contains(result, `"taskSystem":"jira"`) || !strings.Contains(result, `"projectVersion":"6.0.0"`) || !strings.Contains(result, `"targets":["codex","claude"]`) {
+		t.Fatalf("stale configure response: %v %s", err, result)
+	}
+}
+
+func TestMCPRejectsNestedGitModuleRoot(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(root, "module")
+	if err := os.Mkdir(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nested, "go.mod"), []byte("module example.com/module\n\ngo 1.23\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkedMCPRoot(nested); err == nil {
+		t.Fatal("nested module accepted as repository root")
+	}
+	if err := os.Mkdir(filepath.Join(nested, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := checkedMCPRoot(nested); err != nil || got != nested {
+		t.Fatalf("nested repository rejected: %s %v", got, err)
+	}
+	if got, err := checkedMCPRoot(root); err != nil || got != root {
+		t.Fatalf("repository root rejected: %s %v", got, err)
 	}
 }
 

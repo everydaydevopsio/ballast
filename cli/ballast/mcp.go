@@ -286,7 +286,7 @@ func callBallastMCP(name string, args mcpToolArgs) (string, error) {
 			if len(agents) == 0 && config != nil {
 				agents = config.Agents
 			}
-			if len(agents) == 0 {
+			if len(agents) == 0 && config == nil {
 				agents = []string{"sdlc-tools", "docs", "testing-process", "linting", "testing"}
 			}
 			skills := args.Skills
@@ -328,7 +328,10 @@ func callBallastMCP(name string, args mcpToolArgs) (string, error) {
 			if !slices.Contains([]string{"none", "kubernetes", "serverless", "docker", "hosted", "server"}, deployment) {
 				return "", errors.New("unsupported deployment model")
 			}
-			command = []string{"install", "--target", strings.Join(args.Targets, ","), "--agent", strings.Join(agents, ","), "--yes", "--patch", "--task-system", taskSystem, "--deployment-model", deployment}
+			command = []string{"install", "--target", strings.Join(args.Targets, ","), "--yes", "--patch", "--task-system", taskSystem, "--deployment-model", deployment}
+			if len(agents) > 0 {
+				command = append(command, "--agent", strings.Join(agents, ","))
+			}
 			if len(skills) > 0 {
 				command = append(command, "--skill", strings.Join(skills, ","))
 			}
@@ -350,6 +353,19 @@ func callBallastMCP(name string, args mcpToolArgs) (string, error) {
 		summary["applied"] = args.Action
 		summary["managed"] = true
 		summary["targets"] = updated.Targets
+		summary["projectVersion"] = updated.BallastVersion
+		summary["agents"] = updated.Agents
+		summary["skills"] = updated.Skills
+		summary["taskSystem"] = updated.TaskSystem
+		for _, target := range updated.Targets {
+			path := targetRulesRoot(root, target)
+			if target == "claude" || target == "codex" || target == "gemini" {
+				path = supportFilePath(root, target)
+			}
+			if _, err := os.Stat(path); err == nil {
+				summary[target+"Surface"] = "present"
+			}
+		}
 		summary["verification"] = "Command completed; inspect and audit the resulting repository. Provider behavior and CI remain unverified."
 	}
 	data, err := json.Marshal(summary)
@@ -401,6 +417,22 @@ func checkedMCPRoot(root string) (string, error) {
 	}
 	if findProjectRoot(real) != real || !hasRootMarker(real) {
 		return "", errors.New("root must be a software project root with a repository or language marker")
+	}
+	// A nested module can have its own language marker. An enclosing Git
+	// boundary still makes it a subdirectory of the requested repository.
+	if _, err := os.Lstat(filepath.Join(real, ".git")); errors.Is(err, os.ErrNotExist) {
+		for parent := filepath.Dir(real); parent != real; parent = filepath.Dir(parent) {
+			if _, err := os.Lstat(filepath.Join(parent, ".git")); err == nil {
+				return "", errors.New("root must be the Git repository root")
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return "", err
+			}
+			if next := filepath.Dir(parent); next == parent {
+				break
+			}
+		}
+	} else if err != nil {
+		return "", err
 	}
 	return real, nil
 }

@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 )
 
 //go:embed userrules/files/*.md userrules/files/sdlc/*.md
@@ -184,7 +185,40 @@ func legacyDotfilesLink(path string) bool {
 		return false
 	}
 	data, err := os.ReadFile(path)
-	return err == nil && (strings.HasPrefix(string(data), "# Global Agent Rules\n") || strings.HasPrefix(string(data), "# Ballast SDLC rule handoff\n"))
+	if err != nil {
+		return false
+	}
+	if strings.HasPrefix(string(data), "# Ballast SDLC rule handoff\n") {
+		return true
+	}
+	// The old generic heading alone is not an ownership marker. Only the
+	// known dotfiles layout may be migrated automatically.
+	return filepath.Base(filepath.Dir(filepath.Dir(resolved))) == "dotfiles" && strings.HasPrefix(string(data), "# Global Agent Rules\n")
+}
+
+// Serialize bundle, registry, and provider edits across Ballast processes.
+// A crash leaves the lock directory in place: fail closed and report its path
+// rather than guessing whether a concurrent writer has finished.
+func lockUserRules(dir string) (func(), error) {
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return nil, err
+	}
+	lock := filepath.Join(parent, ".sdlc.lock")
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		err := os.Mkdir(lock, 0o700)
+		if err == nil {
+			return func() { _ = os.Remove(lock) }, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("user rules lock remains at %s; inspect concurrent setup before removing it", lock)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func rulesProviderPath(target string) (string, error) {
@@ -368,6 +402,14 @@ func runUserRulesForTargets(args, targets []string) int {
 	core := filepath.Join(dir, "AGENTS.md")
 	if action == "audit" {
 		return auditUserRules(dir)
+	}
+	if action == "install" || action == "remove" {
+		unlock, err := lockUserRules(dir)
+		if err != nil {
+			fmt.Println(err)
+			return 1
+		}
+		defer unlock()
 	}
 	if action == "install" {
 		if err := preflightRulesProviders(targets); err != nil {
