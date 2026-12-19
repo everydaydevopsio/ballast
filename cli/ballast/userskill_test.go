@@ -165,6 +165,40 @@ func TestUserSkillReinstallOverwritesManagedSkill(t *testing.T) {
 	}
 }
 
+func TestUserSkillPreservesDriftedAndLegacyFiles(t *testing.T) {
+	claudeDir, _ := setUserSkillHomes(t)
+	path := userSkillFile(claudeDir)
+	captureStdout(t, func() { run([]string{"user-skill", "install", "--target", "claude"}) })
+	for _, variant := range []string{"drifted", "legacy"} {
+		original, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content := string(original)
+		if variant == "drifted" {
+			content += "\nCustom instruction.\n"
+		} else {
+			content = userSkillChecksumPattern.ReplaceAllString(content, "")
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if code := run([]string{"user-skill", "install", "--target", "claude"}); code == 0 {
+			t.Fatalf("%s skill should require a decision", variant)
+		}
+		if code := run([]string{"user-skill", "remove", "--target", "claude"}); code == 0 {
+			t.Fatalf("%s skill should be retained", variant)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != content {
+			t.Fatalf("%s skill changed: %v", variant, err)
+		}
+		if code := run([]string{"user-skill", "install", "--target", "claude", "--force"}); code != 0 {
+			t.Fatalf("explicitly replacing %s skill failed", variant)
+		}
+	}
+}
+
 func TestUserSkillStatusReportsEachTarget(t *testing.T) {
 	claudeDir, codexDir := setUserSkillHomes(t)
 	captureStdout(t, func() { run([]string{"user-skill", "install", "--target", "claude"}) })

@@ -65,6 +65,8 @@ ballast help | grep -q 'user-skill' && ballast doctor | sed -n '/^User skill (ba
 - **Any other target line** — an error resolving the agent config directory, or `unreadable (<error>)`: doctor prints no command for these, so the absence of a command does not mean the target is healthy. Report the target and the error as needing attention; do not install over it.
 - **Every target reads `installed <version>` (optionally `newer than running ...`) and there is no install or update line**: nothing to do. Check each target line explicitly; never conclude this from the missing command lines alone.
 
+For v6 and later, run `ballast setup --status` read-only as well. It checks both provider reference blocks, the versioned management skill, and user-scoped MCP registration. A skill marked `drifted` or `unverified` is preserved by setup and removal; report review of the file before suggesting `ballast user-skill install --force`. Distinguish a missing MCP entry from a conflicting command and from an inaccessible provider config. A configured entry proves only that the provider stored it; actual tool discovery needs a fresh provider session.
+
 ---
 
 ### 0c. Portable user SDLC rules and project controls

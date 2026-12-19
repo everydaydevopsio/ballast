@@ -6318,6 +6318,26 @@ func TestVerifyUpgradePreconditionsRefusesOutsideGit(t *testing.T) {
 	}
 }
 
+func TestUpgradeRestoresExactConfigWhenBackendStepFails(t *testing.T) {
+	root := resolvedTempDir(t)
+	path := filepath.Join(root, ".rulesrc.json")
+	original := `{"targets":["codex"],"ballastVersion":"5.24.0"}`
+	mustWriteFile(t, path, original)
+	gitInitForUpgrade(t, root)
+	previous := doctorFixForUpgrade
+	doctorFixForUpgrade = func(string, language, bool, bool, string) int { return 1 }
+	t.Cleanup(func() { doctorFixForUpgrade = previous })
+	withWorkingDir(t, root, func() {
+		if code := runUpgrade("", []string{"--patch"}); code == 0 {
+			t.Fatal("failed backend step reported success")
+		}
+	})
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != original {
+		t.Fatalf("config changed after failed upgrade: %q %v", got, err)
+	}
+}
+
 func TestVerifyUpgradePreconditionsRefusesDirtyManagedFiles(t *testing.T) {
 	root := resolvedTempDir(t)
 	mustWriteFile(t, filepath.Join(root, ".rulesrc.json"), "{}\n")

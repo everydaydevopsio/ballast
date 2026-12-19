@@ -94,42 +94,13 @@ Use `tasks/lessons.md` for durable learning after corrections, regressions, or r
 
 ## Issue Output Template
 
-Use this strict issue output format when presenting work that needs a decision or durable external tracking.
+For a decision or durable issue, report severity, user impact, likelihood, time sensitivity, the concrete problem with file/line evidence, options with effort/risk/code/maintenance impact, a reasoned recommendation, and the decision requested. Include an issue number only when one exists.
 
 ```markdown
 ### Issue #N: <Short Description>
-
 **Severity:** <High|Medium|Low>
-**User Impact:** <who is affected and how>
-**Likelihood:** <High|Medium|Low>
-**Time Sensitivity:** <Immediate|This sprint|Backlog>
-
-**Problem**
-Concrete explanation with file/line references and example behavior.
-
 **Option A (Recommended)**
-- Effort:
-- Risk:
-- Code Impact:
-- Maintenance:
-
-**Option B**
-- Effort:
-- Risk:
-- Code Impact:
-- Maintenance:
-
-**Option C (Optional / Do Nothing)**
-- Effort:
-- Risk:
-- Code Impact:
-- Maintenance:
-
-**Recommendation**
-Explain why Option A is best based on correctness, risk, testability, and maintenance.
-
 **Decision Request**
-Proceed with: A (recommended), B, C, or alternate direction?
 ```
 
 ## PR Consolidation and Cleanup

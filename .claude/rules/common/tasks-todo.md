@@ -1,4 +1,4 @@
-<!-- ballast:rule id="typescript/tasks/todo" version="5.24.0" checksum="777748a0d7f9ee1cc8204ddaa92f1ea708e5667cfad369e0b61d8a9770871c25" -->
+<!-- ballast:rule id="typescript/tasks/todo" version="5.24.0" checksum="c1ce27a7a5008d05eacf5cf7a46ed042ca402e117890274ecaafc410e84e7934" -->
 # Branch-Local TODO Tracking
 
 Manage `tasks/todo.md` during branch work. Consolidate unchecked items into the task system during the PR, then delete the file before merge.
@@ -100,42 +100,13 @@ Use `tasks/lessons.md` for durable learning after corrections, regressions, or r
 
 ## Issue Output Template
 
-Use this strict issue output format when presenting work that needs a decision or durable external tracking.
+For a decision or durable issue, report severity, user impact, likelihood, time sensitivity, the concrete problem with file/line evidence, options with effort/risk/code/maintenance impact, a reasoned recommendation, and the decision requested. Include an issue number only when one exists.
 
 ```markdown
 ### Issue #N: <Short Description>
-
 **Severity:** <High|Medium|Low>
-**User Impact:** <who is affected and how>
-**Likelihood:** <High|Medium|Low>
-**Time Sensitivity:** <Immediate|This sprint|Backlog>
-
-**Problem**
-Concrete explanation with file/line references and example behavior.
-
 **Option A (Recommended)**
-- Effort:
-- Risk:
-- Code Impact:
-- Maintenance:
-
-**Option B**
-- Effort:
-- Risk:
-- Code Impact:
-- Maintenance:
-
-**Option C (Optional / Do Nothing)**
-- Effort:
-- Risk:
-- Code Impact:
-- Maintenance:
-
-**Recommendation**
-Explain why Option A is best based on correctness, risk, testability, and maintenance.
-
 **Decision Request**
-Proceed with: A (recommended), B, C, or alternate direction?
 ```
 
 ## PR Consolidation and Cleanup

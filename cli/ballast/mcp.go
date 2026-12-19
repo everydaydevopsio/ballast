@@ -1,0 +1,456 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+const mcpProtocolVersion = "2025-11-25"
+
+type mcpRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params"`
+}
+
+type mcpToolArgs struct {
+	Root          string   `json:"root"`
+	Action        string   `json:"action"`
+	Targets       []string `json:"targets"`
+	Agents        []string `json:"agents"`
+	Skills        []string `json:"skills"`
+	TaskSystem    string   `json:"taskSystem"`
+	Deployment    string   `json:"deploymentModel"`
+	Confirm       bool     `json:"confirm"`
+	AllowExisting bool     `json:"allowExisting"`
+}
+
+func runMCP(args []string) int {
+	if len(args) != 1 || args[0] != "serve" {
+		fmt.Fprintln(os.Stderr, "Usage: ballast mcp serve")
+		return 1
+	}
+	if err := serveMCP(os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
+}
+
+// stdio uses one JSON-RPC message per line; stdout contains protocol only.
+func serveMCP(input io.Reader, output io.Writer) error {
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	writer := bufio.NewWriter(output)
+	defer writer.Flush()
+	initialized := false
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		var request mcpRequest
+		if err := json.Unmarshal(line, &request); err != nil || request.JSONRPC != "2.0" || request.Method == "" {
+			if err := writeMCP(writer, nil, nil, -32700, "invalid JSON-RPC message"); err != nil {
+				return err
+			}
+			continue
+		}
+		if len(request.ID) == 0 { // notifications have no response
+			continue
+		}
+		if request.Method == "initialize" {
+			initialized = true
+			result := map[string]any{
+				"protocolVersion": mcpProtocolVersion,
+				"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
+				"serverInfo":      map[string]string{"name": "ballast", "version": normalizeVersion(resolveVersion())},
+				"instructions":    "Pass an absolute repository root. Inspect and audit are read-only. Apply requires an explicit confirmation and accepts no arbitrary shell command.",
+			}
+			if err := writeMCP(writer, request.ID, result, 0, ""); err != nil {
+				return err
+			}
+			continue
+		}
+		if !initialized {
+			if err := writeMCP(writer, request.ID, nil, -32000, "initialize first"); err != nil {
+				return err
+			}
+			continue
+		}
+		switch request.Method {
+		case "ping":
+			if err := writeMCP(writer, request.ID, map[string]any{}, 0, ""); err != nil {
+				return err
+			}
+		case "tools/list":
+			if err := writeMCP(writer, request.ID, map[string]any{"tools": ballastMCPTools()}, 0, ""); err != nil {
+				return err
+			}
+		case "tools/call":
+			var call struct {
+				Name      string          `json:"name"`
+				Arguments json.RawMessage `json:"arguments"`
+			}
+			if err := json.Unmarshal(request.Params, &call); err != nil || call.Name == "" {
+				if err := writeMCP(writer, request.ID, nil, -32602, "invalid tool call"); err != nil {
+					return err
+				}
+				continue
+			}
+			var args mcpToolArgs
+			if err := json.Unmarshal(call.Arguments, &args); err != nil {
+				if err := writeMCP(writer, request.ID, nil, -32602, "invalid tool arguments"); err != nil {
+					return err
+				}
+				continue
+			}
+			value, toolErr := callBallastMCP(call.Name, args)
+			result := map[string]any{"content": []map[string]string{{"type": "text", "text": value}}, "isError": toolErr != nil}
+			if toolErr != nil {
+				result["content"] = []map[string]string{{"type": "text", "text": toolErr.Error()}}
+			}
+			if err := writeMCP(writer, request.ID, result, 0, ""); err != nil {
+				return err
+			}
+		default:
+			if err := writeMCP(writer, request.ID, nil, -32601, "method not found"); err != nil {
+				return err
+			}
+		}
+	}
+	return scanner.Err()
+}
+
+func writeMCP(writer *bufio.Writer, id json.RawMessage, result any, code int, message string) error {
+	response := map[string]any{"jsonrpc": "2.0", "id": id}
+	if code != 0 {
+		response["error"] = map[string]any{"code": code, "message": message}
+	} else {
+		response["result"] = result
+	}
+	data, err := json.Marshal(response)
+	if err != nil {
+		return err
+	}
+	if _, err := writer.Write(append(data, '\n')); err != nil {
+		return err
+	}
+	return writer.Flush()
+}
+
+func ballastMCPTools() []map[string]any {
+	root := map[string]any{"type": "string", "description": "Absolute path to the intended software repository root"}
+	base := map[string]any{"type": "object", "properties": map[string]any{"root": root}, "required": []string{"root"}, "additionalProperties": false}
+	apply := map[string]any{"type": "object", "properties": map[string]any{
+		"root":            root,
+		"action":          map[string]any{"type": "string", "enum": []string{"install", "upgrade", "configure"}},
+		"targets":         map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": supportedTargets}},
+		"agents":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"skills":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"taskSystem":      map[string]any{"type": "string", "enum": []string{"none", "github", "jira", "linear"}},
+		"deploymentModel": map[string]any{"type": "string", "enum": []string{"none", "kubernetes", "serverless", "docker", "hosted", "server"}},
+		"confirm":         map[string]any{"type": "boolean", "description": "True only when this repository change was authorized by the user or an applicable policy"},
+		"allowExisting":   map[string]any{"type": "boolean", "description": "Explicitly allow a patch update of existing Ballast project files"},
+	}, "required": []string{"root", "action", "confirm"}, "additionalProperties": false}
+	return []map[string]any{
+		{"name": "ballast_inspect", "description": "Read the repository's Ballast config, detected languages, and existing agent surfaces without writing or network access", "inputSchema": base, "annotations": map[string]any{"readOnlyHint": true}},
+		{"name": "ballast_status", "description": "Read local Ballast repository status without modifying it", "inputSchema": base, "annotations": map[string]any{"readOnlyHint": true}},
+		{"name": "ballast_audit", "description": "Run the read-only SDLC and security mapping audit; installed files are configuration evidence, not proof an agent complied", "inputSchema": base, "annotations": map[string]any{"readOnlyHint": true}},
+		{"name": "ballast_plan", "description": "Propose repository setup or upgrade based on current files; read-only", "inputSchema": base, "annotations": map[string]any{"readOnlyHint": true}},
+		{"name": "ballast_apply", "description": "Install, upgrade, or configure Ballast in the named repository using the existing CLI; requires confirmation and preserves unrelated content", "inputSchema": apply, "annotations": map[string]any{"readOnlyHint": false, "destructiveHint": true}},
+	}
+}
+
+func callBallastMCP(name string, args mcpToolArgs) (string, error) {
+	if !slices.Contains([]string{"ballast_inspect", "ballast_status", "ballast_audit", "ballast_plan", "ballast_apply"}, name) {
+		return "", fmt.Errorf("unknown Ballast tool: %s", name)
+	}
+	root, err := checkedMCPRoot(args.Root)
+	if err != nil {
+		return "", err
+	}
+	if name == "ballast_audit" {
+		result, err := mcpInvokeCLI(root, "user-rules", "audit")
+		if err != nil {
+			return "", err
+		}
+		return redactMCPAuditPaths(result), nil
+	}
+	config, err := loadDoctorConfig(root)
+	if err != nil {
+		return "", fmt.Errorf("cannot read Ballast config: %w", err)
+	}
+	summary := map[string]any{"root": root, "managed": config != nil, "ballastVersion": normalizeVersion(resolveVersion())}
+	if config != nil {
+		summary["projectVersion"] = config.BallastVersion
+		summary["targets"] = config.Targets
+		summary["agents"] = config.Agents
+		summary["skills"] = config.Skills
+		summary["taskSystem"] = config.TaskSystem
+	}
+	if name == "ballast_status" {
+		returnJSON, err := json.Marshal(summary)
+		return string(returnJSON), err
+	}
+	profiles, err := detectRepoProfilesWithConfig(root, config)
+	if err != nil {
+		return "", fmt.Errorf("cannot inspect repository: %w", err)
+	}
+	if len(profiles) > 80 {
+		profiles = profiles[:80]
+		summary["profilesTruncated"] = true
+	}
+	summary["profiles"] = profiles
+	for _, target := range supportedTargets {
+		path := targetRulesRoot(root, target)
+		if target == "claude" || target == "codex" || target == "gemini" {
+			path = supportFilePath(root, target)
+		}
+		if _, err := os.Stat(path); err == nil {
+			summary[target+"Surface"] = "present"
+		}
+	}
+	if name == "ballast_plan" {
+		summary["suggestedAgents"] = []string{"sdlc-tools", "docs", "testing-process", "linting", "testing"}
+		skills := []string{"ballast-audit"}
+		for _, profile := range profiles {
+			if profile.Language == langGo || profile.Language == langPython || profile.Language == langTypeScript {
+				skills = append(skills, "owasp-security-scan")
+				break
+			}
+		}
+		summary["suggestedSkills"] = skills
+		summary["suggestedTaskSystem"] = "none (until a project tracker is evidenced)"
+		if config == nil {
+			summary["suggestedAction"] = "install"
+			summary["decision"] = "Select the intended agent targets and review existing project files before applying."
+		} else {
+			summary["suggestedAction"] = "upgrade"
+			summary["decision"] = "Review the configured targets, local changes, and generated skills before a patch upgrade."
+		}
+	}
+	if name == "ballast_apply" {
+		if !args.Confirm {
+			return "", errors.New("write refused: confirm must be true after user or policy authorization")
+		}
+		if err := preflightMCPWrites(root); err != nil {
+			return "", err
+		}
+		if args.Action == "install" && config != nil {
+			return "", errors.New("repository already has .rulesrc.json; use upgrade or configure")
+		}
+		if (args.Action == "upgrade" || args.Action == "configure") && config == nil {
+			return "", errors.New("repository has no Ballast config; use install")
+		}
+		var command []string
+		switch args.Action {
+		case "install", "configure":
+			if len(args.Targets) == 0 {
+				return "", errors.New("select at least one agent target")
+			}
+			if len(args.Targets) > len(supportedTargets) {
+				return "", errors.New("too many agent targets")
+			}
+			for _, target := range args.Targets {
+				if !slices.Contains(supportedTargets, target) {
+					return "", fmt.Errorf("unsupported target: %s", target)
+				}
+			}
+			if !args.AllowExisting {
+				for _, target := range args.Targets {
+					path := targetRulesRoot(root, target)
+					if target == "claude" || target == "codex" || target == "gemini" {
+						path = supportFilePath(root, target)
+					}
+					if _, err := os.Stat(path); err == nil {
+						return "", fmt.Errorf("existing %s files require an explicit patch decision", target)
+					}
+				}
+			}
+			agents := args.Agents
+			if len(agents) == 0 && config != nil {
+				agents = config.Agents
+			}
+			if len(agents) == 0 {
+				agents = []string{"sdlc-tools", "docs", "testing-process", "linting", "testing"}
+			}
+			skills := args.Skills
+			if len(skills) == 0 && config != nil {
+				skills = config.Skills
+			}
+			if len(skills) == 0 && args.Action == "install" {
+				skills = []string{"ballast-audit"}
+				for _, profile := range profiles {
+					if profile.Language == langGo || profile.Language == langPython || profile.Language == langTypeScript {
+						skills = append(skills, "owasp-security-scan")
+						break
+					}
+				}
+			}
+			if err := validateMCPNames(agents); err != nil {
+				return "", err
+			}
+			if err := validateMCPNames(skills); err != nil {
+				return "", err
+			}
+			taskSystem := args.TaskSystem
+			if taskSystem == "" && config != nil {
+				taskSystem = config.TaskSystem
+			}
+			if taskSystem == "" {
+				taskSystem = "none"
+			}
+			if !slices.Contains([]string{"none", "github", "jira", "linear"}, taskSystem) {
+				return "", errors.New("unsupported task system")
+			}
+			deployment := args.Deployment
+			if deployment == "" && config != nil {
+				deployment = config.DeploymentModel
+			}
+			if deployment == "" {
+				deployment = "none"
+			}
+			if !slices.Contains([]string{"none", "kubernetes", "serverless", "docker", "hosted", "server"}, deployment) {
+				return "", errors.New("unsupported deployment model")
+			}
+			command = []string{"install", "--target", strings.Join(args.Targets, ","), "--agent", strings.Join(agents, ","), "--yes", "--patch", "--task-system", taskSystem, "--deployment-model", deployment}
+			if len(skills) > 0 {
+				command = append(command, "--skill", strings.Join(skills, ","))
+			}
+		case "upgrade":
+			if !args.AllowExisting {
+				return "", errors.New("upgrade modifies managed project files; set allowExisting after reviewing the plan")
+			}
+			command = []string{"upgrade", "--patch"}
+		default:
+			return "", errors.New("action must be install, upgrade, or configure")
+		}
+		if _, err := mcpInvokeCLI(root, command...); err != nil {
+			return "", err
+		}
+		updated, err := loadDoctorConfig(root)
+		if err != nil || updated == nil {
+			return "", errors.New("Ballast command completed but project config verification failed; inspect the repository before retrying")
+		}
+		summary["applied"] = args.Action
+		summary["managed"] = true
+		summary["targets"] = updated.Targets
+		summary["verification"] = "Command completed; inspect and audit the resulting repository. Provider behavior and CI remain unverified."
+	}
+	data, err := json.Marshal(summary)
+	return string(data), err
+}
+
+func redactMCPAuditPaths(report string) string {
+	lines := strings.Split(report, "\n")
+	for i, line := range lines {
+		if strings.HasPrefix(line, "claude reference:") || strings.HasPrefix(line, "codex reference:") {
+			if start := strings.Index(line, " ("); start >= 0 {
+				lines[i] = line[:start] + " (provider path withheld)"
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+var mcpInvokeCLI = executeMCPCLI
+
+var mcpName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+
+func validateMCPNames(names []string) error {
+	if len(names) > 30 {
+		return errors.New("too many agent or skill names")
+	}
+	for _, name := range names {
+		if !mcpName.MatchString(name) {
+			return fmt.Errorf("invalid agent or skill name: %q", name)
+		}
+	}
+	return nil
+}
+
+func checkedMCPRoot(root string) (string, error) {
+	if !filepath.IsAbs(root) {
+		return "", errors.New("root must be an absolute project path")
+	}
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(real)
+	if err != nil || !info.IsDir() {
+		return "", errors.New("root must be an existing directory")
+	}
+	if findProjectRoot(real) != real || !hasRootMarker(real) {
+		return "", errors.New("root must be a software project root with a repository or language marker")
+	}
+	return real, nil
+}
+
+func preflightMCPWrites(root string) error {
+	for _, name := range []string{".rulesrc.json", ".ballast", ".claude", ".codex", ".cursor", ".gemini", ".opencode", "AGENTS.md", "CLAUDE.md", "GEMINI.md"} {
+		path := filepath.Join(root, name)
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("write refused through project symlink: %s", name)
+		}
+		if info.IsDir() {
+			count := 0
+			if err := filepath.WalkDir(path, func(child string, entry os.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return walkErr
+				}
+				count++
+				if count > 10000 {
+					return errors.New("managed project surface is too large to preflight safely")
+				}
+				if entry.Type()&os.ModeSymlink != 0 {
+					return fmt.Errorf("write refused through project symlink: %s", child)
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func executeMCPCLI(root string, args ...string) (string, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	command := exec.CommandContext(ctx, executable, args...)
+	command.Dir = root
+	var output bytes.Buffer
+	command.Stdout = &output
+	command.Stderr = &output
+	if err := command.Run(); err != nil {
+		return "", fmt.Errorf("Ballast %s failed (%v); run the same CLI command locally for details; no tool output was shared", args[0], err)
+	}
+	text := output.String()
+	if len(text) > 32*1024 {
+		text = text[:32*1024] + "\n[output truncated]"
+	}
+	return text, nil
+}

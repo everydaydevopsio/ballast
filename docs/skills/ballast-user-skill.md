@@ -1,11 +1,12 @@
 # `ballast` user skill
 
-The `ballast` user skill lets Claude Code and Codex install, manage, and health-check Ballast in any repository you open, including repositories that do not use Ballast yet. Unlike the other skills in this directory, it is installed once per user, not per repository, and it ships inside the `ballast` CLI.
+The `ballast` user skill lets Claude Code and Codex install, manage, and health-check Ballast in any repository you open, including repositories that do not use Ballast yet. It is installed once per user, not per repository, and ships inside the `ballast` CLI. In v6 it directs the agent to Ballast's local stdio MCP tools first; the CLI remains the automation and recovery path.
 
 ## Install
 
 ```bash
-ballast user-skill install
+ballast setup
+ballast setup --status
 ```
 
 This writes:
@@ -15,7 +16,7 @@ This writes:
 | Claude Code | `~/.claude/skills/ballast/SKILL.md` | `$CLAUDE_CONFIG_DIR/skills/ballast/SKILL.md` |
 | Codex | `~/.codex/skills/ballast/SKILL.md` | `$CODEX_HOME/skills/ballast/SKILL.md` |
 
-Restart the agent to load it. Install for one agent with `--target claude` or `--target codex`.
+Setup also installs the portable user SDLC bundle and registers `ballast mcp serve` through each provider's user-scoped MCP mechanism. Restart the agent to load the skill, rules, and MCP tools. Use `ballast setup --target claude` or `--target codex` for one agent. An existing unrelated or conflicting MCP entry is preserved and reported.
 
 ## Use
 
@@ -28,7 +29,7 @@ Is this repo following its ballast rules? Suggest fixes to ballast to make it be
 Upgrade ballast and add the cursor target.
 ```
 
-The skill routes each request to one of four workflows:
+The skill routes each request to one of four workflows and uses `ballast_inspect` / `ballast_plan` before any repository change, `ballast_apply` for authorized changes, and `ballast_audit` afterward:
 
 ```mermaid
 flowchart LR
@@ -50,8 +51,10 @@ flowchart LR
 ## Manage
 
 ```bash
-ballast user-skill status    # installed version per agent, flags outdated copies
-ballast user-skill install   # refresh after `ballast update`
+ballast setup --status       # rules, skill, and MCP status per detected agent
+ballast setup                # refresh after `ballast update`
+ballast user-skill status    # narrow recovery: skill version per agent
+ballast user-skill install   # narrow recovery: skill only
 ballast user-skill remove    # remove the Ballast-managed copies
 ```
 
@@ -73,7 +76,7 @@ The installed file carries a `<!-- ballast-user-skill version=... -->` marker. `
 
 | | `ballast` user skill | `ballast-audit`, `ballast-project-maintenance` |
 | --- | --- | --- |
-| Installed by | `ballast user-skill install` | `ballast install --skill ...` |
+| Installed by | `ballast setup` (`user-skill` is the recovery command) | `ballast install --skill ...` |
 | Scope | every repository for the user | one repository, committed |
 | Works before Ballast is installed | yes | no |
 | Covers | install, manage, rule compliance, upstream feedback | audit and repair of an existing installation |

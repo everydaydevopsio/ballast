@@ -1,0 +1,278 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+// setup is the user-space bootstrap. Repository installation remains a
+// separate operation, available through the Ballast skill and MCP tools.
+func runSetup(args []string) int {
+	status, noMCP, requested, err := parseSetupArgs(args)
+	if err != nil {
+		fmt.Println(err)
+		fmt.Println("Usage: ballast setup [--status] [--target claude,codex] [--no-mcp]")
+		return 1
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	failures, found := 0, 0
+	for _, target := range requested {
+		cli, err := exec.LookPath(target)
+		if err != nil {
+			fmt.Printf("%s: skipped (agent CLI not found)\n", target)
+			continue
+		}
+		found++
+		if err := validateSetupHome(target); err != nil {
+			fmt.Printf("%s: %v\n", target, err)
+			failures++
+			continue
+		}
+		fmt.Printf("%s: detected (%s)\n", target, cli)
+		if status {
+			printSetupStatus(target, cli, executable)
+			continue
+		}
+		if code := runUserRulesForTargets([]string{"install"}, []string{target}); code != 0 {
+			fmt.Printf("%s: SDLC rules failed; other setup steps skipped for this agent\n", target)
+			failures++
+			continue
+		}
+		if code := runUserSkill([]string{"install", "--target", target}); code != 0 {
+			fmt.Printf("%s: management skill preserved or failed; review it, then rerun setup\n", target)
+			failures++
+		}
+		if noMCP {
+			fmt.Printf("%s: MCP skipped (--no-mcp)\n", target)
+			continue
+		}
+		if state, err := ensureSetupMCP(target, cli, executable); err != nil {
+			fmt.Printf("%s: MCP %s: %v\n", target, state, err)
+			failures++
+		} else {
+			fmt.Printf("%s: MCP %s\n", target, state)
+		}
+	}
+	if found == 0 {
+		fmt.Println("No supported Claude Code or Codex CLI found; install an agent and rerun ballast setup.")
+		return 1
+	}
+	if !status {
+		fmt.Println("Restart each configured agent to load the rules, skill, and MCP tools. Run `ballast setup --status` to inspect local configuration; only a new agent session can verify actual loading.")
+	}
+	if failures > 0 {
+		return 1
+	}
+	return 0
+}
+
+func parseSetupArgs(args []string) (status, noMCP bool, targets []string, err error) {
+	targets = append([]string(nil), userSkillTargets...)
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--status":
+			status = true
+		case "--no-mcp":
+			noMCP = true
+		case "--target":
+			if i+1 == len(args) {
+				return false, false, nil, errors.New("--target requires claude,codex or one agent")
+			}
+			i++
+			targets = nil
+			for _, raw := range strings.Split(args[i], ",") {
+				target := strings.TrimSpace(raw)
+				if !slices.Contains(userSkillTargets, target) {
+					return false, false, nil, fmt.Errorf("unsupported setup target: %q", raw)
+				}
+				if !slices.Contains(targets, target) {
+					targets = append(targets, target)
+				}
+			}
+		default:
+			return false, false, nil, fmt.Errorf("unknown setup option: %s", args[i])
+		}
+	}
+	if status && noMCP {
+		return false, false, nil, errors.New("--no-mcp does not apply to --status")
+	}
+	return status, noMCP, targets, nil
+}
+
+func validateSetupHome(target string) error {
+	envName := "CLAUDE_CONFIG_DIR"
+	if target == "codex" {
+		envName = "CODEX_HOME"
+	}
+	if value := os.Getenv(envName); value != "" && !filepath.IsAbs(value) {
+		return fmt.Errorf("%s must be absolute", envName)
+	}
+	return nil
+}
+
+func printSetupStatus(target, cli, executable string) {
+	path, err := rulesProviderPath(target)
+	if err != nil {
+		fmt.Printf("%s: SDLC rules unknown (%v)\n", target, err)
+	} else if data, err := os.ReadFile(path); errors.Is(err, os.ErrNotExist) {
+		fmt.Printf("%s: SDLC rules missing\n", target)
+	} else if err != nil {
+		fmt.Printf("%s: SDLC rules inaccessible (%v)\n", target, err)
+	} else {
+		_, _, state := rulesBlockState(string(data))
+		fmt.Printf("%s: SDLC rules %s\n", target, state)
+	}
+	path, err = userSkillPath(target)
+	if err == nil {
+		exists, managed, installedVersion, readErr := readUserSkill(path)
+		if readErr == nil {
+			state := userSkillStatus(exists, managed, installedVersion)
+			if exists && managed {
+				if integrity, integrityErr := userSkillIntegrity(path); integrityErr != nil {
+					state += " (inaccessible: " + integrityErr.Error() + ")"
+				} else if integrity != "verified" {
+					state += " (" + integrity + ")"
+				}
+			}
+			fmt.Printf("%s: management skill %s\n", target, state)
+		} else {
+			fmt.Printf("%s: management skill inaccessible (%v)\n", target, readErr)
+		}
+	}
+	state, err := setupMCPState(target, cli, executable)
+	if err != nil {
+		fmt.Printf("%s: MCP unknown (%v)\n", target, err)
+	} else {
+		fmt.Printf("%s: MCP %s\n", target, state)
+	}
+}
+
+func ensureSetupMCP(target, cli, executable string) (string, error) {
+	state, err := setupMCPState(target, cli, executable)
+	if err != nil || state == "configured" {
+		return state, err
+	}
+	if state == "conflict" {
+		return state, errors.New("existing Ballast MCP entry has a different command; preserved")
+	}
+	configPath, err := setupMCPConfigPath(target)
+	if err != nil {
+		return "unknown", err
+	}
+	if info, err := os.Lstat(configPath); err == nil && !info.Mode().IsRegular() {
+		return "conflict", fmt.Errorf("provider config is not a regular file: %s", configPath)
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "unknown", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	args := []string{"mcp", "add"}
+	if target == "claude" {
+		args = append(args, "--scope", "user")
+	}
+	args = append(args, "ballast", "--", executable, "mcp", "serve")
+	command := exec.CommandContext(ctx, cli, args...)
+	command.Env = append(os.Environ(), "DO_NOT_TRACK=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
+	output, err := command.CombinedOutput()
+	if err != nil {
+		return "failed", fmt.Errorf("provider rejected local stdio registration: %w (%s)", err, strings.TrimSpace(string(output)))
+	}
+	state, err = setupMCPState(target, cli, executable)
+	if err != nil || state != "configured" {
+		return state, fmt.Errorf("provider registration could not be verified: %v", err)
+	}
+	return state, nil
+}
+
+func setupMCPState(target, cli, executable string) (string, error) {
+	if target == "claude" {
+		configPath, err := setupMCPConfigPath(target)
+		if err != nil {
+			return "unknown", err
+		}
+		data, err := os.ReadFile(configPath)
+		if errors.Is(err, os.ErrNotExist) {
+			return "missing", nil
+		}
+		if err != nil {
+			return "unknown", err
+		}
+		var config struct {
+			MCPServers map[string]struct {
+				Type    string   `json:"type"`
+				Command string   `json:"command"`
+				Args    []string `json:"args"`
+			} `json:"mcpServers"`
+		}
+		if err := json.Unmarshal(data, &config); err != nil {
+			return "unknown", err
+		}
+		server, exists := config.MCPServers["ballast"]
+		if !exists {
+			return "missing", nil
+		}
+		if server.Type == "stdio" && server.Command == executable && slices.Equal(server.Args, []string{"mcp", "serve"}) {
+			return "configured", nil
+		}
+		return "conflict", nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, cli, "mcp", "list", "--json")
+	command.Env = append(os.Environ(), "DO_NOT_TRACK=1")
+	output, err := command.Output()
+	if err != nil {
+		return "unknown", err
+	}
+	var servers []struct {
+		Name      string `json:"name"`
+		Transport struct {
+			Type    string   `json:"type"`
+			Command string   `json:"command"`
+			Args    []string `json:"args"`
+		} `json:"transport"`
+	}
+	if err := json.Unmarshal(output, &servers); err != nil {
+		return "unknown", err
+	}
+	for _, server := range servers {
+		if server.Name == "ballast" {
+			if server.Transport.Type == "stdio" && server.Transport.Command == executable && slices.Equal(server.Transport.Args, []string{"mcp", "serve"}) {
+				return "configured", nil
+			}
+			return "conflict", nil
+		}
+	}
+	return "missing", nil
+}
+
+func setupMCPConfigPath(target string) (string, error) {
+	if target == "claude" {
+		configDir := os.Getenv("CLAUDE_CONFIG_DIR")
+		if configDir == "" {
+			var err error
+			configDir, err = os.UserHomeDir()
+			if err != nil {
+				return "", err
+			}
+		}
+		return filepath.Join(configDir, ".claude.json"), nil
+	}
+	base, err := userSkillBaseDir("codex")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "config.toml"), nil
+}

@@ -235,7 +235,7 @@ func writeRulesReferences(dir string, refs rulesReferences) error {
 	return writeFileAtomic(filepath.Join(dir, rulesReferencesName), []byte(content), 0o600)
 }
 
-func registerRulesReferences(dir string, bundleExisted bool) error {
+func registerRulesReferences(dir string, bundleExisted bool, targets []string) error {
 	refs, exists, err := readRulesReferences(dir)
 	if err != nil {
 		return err
@@ -243,7 +243,7 @@ func registerRulesReferences(dir string, bundleExisted bool) error {
 	if !exists && bundleExisted {
 		refs.LegacyUnknown = true
 	}
-	for _, target := range userSkillTargets {
+	for _, target := range targets {
 		path, err := rulesProviderPath(target)
 		if err != nil {
 			return err
@@ -286,8 +286,8 @@ func bundleHasOtherReferences(dir string) (bool, error) {
 	return false, nil
 }
 
-func preflightRulesProviders() error {
-	for _, target := range userSkillTargets {
+func preflightRulesProviders(targets []string) error {
+	for _, target := range targets {
 		path, err := rulesProviderPath(target)
 		if err != nil {
 			return err
@@ -324,6 +324,10 @@ func preflightRulesProviders() error {
 }
 
 func runUserRules(args []string) int {
+	return runUserRulesForTargets(args, userSkillTargets)
+}
+
+func runUserRulesForTargets(args, targets []string) int {
 	action := "install"
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		action, args = args[0], args[1:]
@@ -342,7 +346,7 @@ func runUserRules(args []string) int {
 		return auditUserRules(dir)
 	}
 	if action == "install" {
-		if err := preflightRulesProviders(); err != nil {
+		if err := preflightRulesProviders(targets); err != nil {
 			fmt.Println(err)
 			return 1
 		}
@@ -359,13 +363,13 @@ func runUserRules(args []string) int {
 			fmt.Println(err)
 			return 1
 		}
-		if err := registerRulesReferences(dir, statErr == nil); err != nil {
+		if err := registerRulesReferences(dir, statErr == nil, targets); err != nil {
 			fmt.Println(err)
 			return 1
 		}
 	}
 	failed := false
-	for _, target := range userSkillTargets {
+	for _, target := range targets {
 		path, err := rulesProviderPath(target)
 		if err != nil {
 			fmt.Println(err)

@@ -50,15 +50,16 @@ brew install --formula everydaydevopsio/ballast/ballast
 
 Use the fully qualified Homebrew name. Another project also publishes a package named `ballast`.
 
-Optionally, give Claude Code and Codex a user-level `ballast` skill so you can say "install ballast in this repo" or "do a ballast health check" in any repository:
+Bootstrap Ballast once for the Claude Code and Codex CLIs installed on this machine:
 
 ```bash
-ballast user-skill install
+ballast setup
+ballast setup --status
 ```
 
-See the [`ballast` user skill guide](docs/skills/ballast-user-skill.md).
+This installs versioned portable SDLC guidance, the `ballast` management skill, and a local stdio MCP server entry in each supported agent's user configuration. It preserves unrelated instructions and MCP entries. Restart the agents, open a software repository, and ask: **"Setup Ballast in my repo."** The agent can inspect and plan through read-only Ballast MCP tools, then apply authorized project changes and audit the result. Installation of the user bootstrap does not change any repository. See the [agent-first setup guide](docs/skills/ballast-user-skill.md) and [portable SDLC rules](docs/user-sdlc-rules.md).
 
-Install all agent rules for Codex in the current repository:
+The CLI remains available for scripts and recovery. For example, to install all Codex rules in the current repository:
 
 ```bash
 cd /path/to/your/repository
