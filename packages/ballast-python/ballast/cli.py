@@ -2366,15 +2366,41 @@ def yaml_scalar_value(block_text: str) -> str:
     value = " ".join(rest.split())
     if value and value[0] in "'\"":
         # Quoted scalar, optionally followed by a comment.
-        end = value.rfind(value[0])
-        if end > 0:
-            after = value[end + 1 :].strip()
-            if not after or after.startswith("#"):
-                return value[1:end]
-        return value
+        decoded = decode_yaml_quoted_scalar(value)
+        return value if decoded is None else decoded
     # Plain scalar: " #" starts a comment.
     index = value.find(" #")
     return value[:index].strip() if index >= 0 else value
+
+
+def decode_yaml_quoted_scalar(value: str) -> str | None:
+    """Decode a quoted scalar up to its real closing delimiter.
+
+    Honours YAML escapes ('' inside single quotes, a backslash inside double
+    quotes) and accepts only a comment after the closing quote, so a quote in a
+    trailing comment (such as an apostrophe) is never taken as the delimiter.
+    """
+    quote = value[0]
+    decoded: list[str] = []
+    index = 1
+    while index < len(value):
+        char = value[index]
+        if quote == "'" and char == "'" and value[index + 1 : index + 2] == "'":
+            decoded.append("'")
+            index += 2
+            continue
+        if quote == '"' and char == "\\" and index + 1 < len(value):
+            decoded.append(value[index + 1])
+            index += 2
+            continue
+        if char == quote:
+            after = value[index + 1 :].strip()
+            if not after or after.startswith("#"):
+                return "".join(decoded)
+            return None
+        decoded.append(char)
+        index += 1
+    return None
 
 
 def is_superseded_yaml_block(key: str, block_text: str) -> bool:

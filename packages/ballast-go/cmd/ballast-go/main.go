@@ -1982,11 +1982,8 @@ func yamlScalarValue(blockText string) string {
 	value := strings.Join(strings.Fields(rest), " ")
 	if value != "" && (value[0] == '\'' || value[0] == '"') {
 		// Quoted scalar, optionally followed by a comment.
-		if end := strings.LastIndexByte(value, value[0]); end > 0 {
-			after := strings.TrimSpace(value[end+1:])
-			if after == "" || strings.HasPrefix(after, "#") {
-				return value[1:end]
-			}
+		if decoded, ok := decodeYAMLQuotedScalar(value); ok {
+			return decoded
 		}
 		return value
 	}
@@ -1995,6 +1992,36 @@ func yamlScalarValue(blockText string) string {
 		value = strings.TrimSpace(value[:index])
 	}
 	return value
+}
+
+// decodeYAMLQuotedScalar scans forward from the opening quote to the real
+// closing delimiter, honouring YAML escapes (” inside single quotes, a
+// backslash inside double quotes), and accepts only a comment after it. A
+// quote inside a trailing comment (such as an apostrophe) is never taken as
+// the closing delimiter.
+func decodeYAMLQuotedScalar(value string) (string, bool) {
+	quote := value[0]
+	var decoded strings.Builder
+	for i := 1; i < len(value); i++ {
+		c := value[i]
+		switch {
+		case quote == '\'' && c == '\'' && i+1 < len(value) && value[i+1] == '\'':
+			decoded.WriteByte('\'')
+			i++
+		case quote == '"' && c == '\\' && i+1 < len(value):
+			decoded.WriteByte(value[i+1])
+			i++
+		case c == quote:
+			after := strings.TrimSpace(value[i+1:])
+			if after == "" || strings.HasPrefix(after, "#") {
+				return decoded.String(), true
+			}
+			return "", false
+		default:
+			decoded.WriteByte(c)
+		}
+	}
+	return "", false
 }
 
 func isSupersededYAMLBlock(key, blockText string) bool {

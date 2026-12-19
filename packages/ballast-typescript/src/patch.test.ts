@@ -202,6 +202,14 @@ Body.
         [
           'folded block with indicator comment',
           'description: >- # team note\n  Branch-local TODO tracking - manage tasks/todo.md and triage before\n  PR'
+        ],
+        [
+          'single line with apostrophe comment',
+          "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR' # owner's note"
+        ],
+        [
+          'double-quoted with quote in comment',
+          'description: "Branch-local TODO tracking - manage tasks/todo.md and triage before PR" # see "PR" notes'
         ]
       ])(
         'replaces a legacy cursor description written %s and keeps team frontmatter',

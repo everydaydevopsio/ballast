@@ -3972,6 +3972,8 @@ func TestPatchRuleContentReplacesLegacyCursorDescriptionInAnyForm(t *testing.T) 
 		{"single line with comment", "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR' # team note"},
 		{"plain with comment", "description: Branch-local TODO tracking - manage tasks/todo.md and triage before PR # team note"},
 		{"folded block with indicator comment", "description: >- # team note\n  Branch-local TODO tracking - manage tasks/todo.md and triage before\n  PR"},
+		{"single line with apostrophe comment", "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR' # owner's note"},
+		{"double-quoted with quote in comment", "description: \"Branch-local TODO tracking - manage tasks/todo.md and triage before PR\" # see \"PR\" notes"},
 	} {
 		t.Run(tc.form, func(t *testing.T) {
 			legacy := "---\n" + tc.description + "\nalwaysApply: true\n---\n\nTeam body.\n"

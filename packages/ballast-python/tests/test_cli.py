@@ -618,6 +618,14 @@ class PatchInstallTests(unittest.TestCase):
                 "folded block with indicator comment",
                 "description: >- # team note\n  Branch-local TODO tracking - manage tasks/todo.md and triage before\n  PR",
             ),
+            (
+                "single line with apostrophe comment",
+                "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR' # owner's note",
+            ),
+            (
+                "double-quoted with quote in comment",
+                'description: "Branch-local TODO tracking - manage tasks/todo.md and triage before PR" # see "PR" notes',
+            ),
         ):
             with self.subTest(form=form):
                 legacy = f"---\n{description}\nalwaysApply: true\n---\n\nTeam body.\n"
