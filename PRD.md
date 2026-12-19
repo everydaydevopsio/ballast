@@ -691,3 +691,45 @@ Ballast-generated task guidance still treats `tasks/todo.md` as a simple branch 
 3. Generated task TODO guidance allows lightweight optional sections only as a subset of the structured template.
 4. Generated TypeScript, Python, and Go testing guidance includes the required TDD cycle and distinguishes process discipline from tooling setup.
 5. Tests cover the task templates and TDD guidance across supported generated testing rules.
+
+## SDLC Tools Rule, Ticket Lifecycle, And Branch Task Consolidation
+
+### Problem
+
+Agents in Ballast-managed repositories have no installable guidance on which Everyday DevOps, Orchael, and Mark Callen tools fit each delivery stage, what to use instead when a tool is absent, or who owns deployment. That guidance lived in personal agent configuration outside Ballast. The task-system rule says where tickets live but not how a ticket moves through intake and closure in each tracker, and the branch TODO rule let `tasks/todo.md` merge into the default branch without a defined consolidation step.
+
+### Requirements
+
+1. Ballast must distribute `sdlc-tools` as a language-agnostic common agent rule and add it to every install that selects at least one agent, persisting it in `.rulesrc.json`. Monorepo installs through the wrapper must persist it as well.
+2. The rule must name, for each current public tool, its repository, when to use it, the safety limit that matters, and an alternative. The tools are Ballast, bridgectl, desktopctl, env-secrets, Luff, Pilot, Hail, Bosun, and Castoff.
+3. The rule must state that a repository's existing tooling wins, and that agents verify a tool's installed interface before relying on it.
+4. Deployment ownership must be a repository fact: the manifest's Repository Facts section must include a "Deployment owner and promotion target" entry, and the rule must tell agents to read it, or ask and record it when missing, never infer it.
+5. Ticketing must stay owned by the `tasks` agent and the `taskSystem` setting. The task-system rule must render a ticket lifecycle (intake and closure) for the configured tracker only: GitHub Issues, Linear, or Jira. With `taskSystem: none` it must render no lifecycle.
+6. `tasks/todo.md` must be one file per branch. During the PR, every unchecked item must be resolved, promoted to the configured task system with the link in the PR description, or removed; the file must then be deleted before merge. Consolidation happens before the final review request, so the reviewed commit is the one that merges. The PR review cycle skill must include this consolidation step. `ballast upgrade --patch` on a user-edited legacy rule must strip the generated text of the superseded PR checklist section, carry any team-added lines into the consolidation section, and rewrite the legacy policy lines (including the core invariant, rule headers, and Cursor/OpenCode descriptions) in place, preserving user-added content.
+7. Severity in Ballast-authored review and issue templates must use High, Medium, and Low.
+8. The emitted `sdlc-tools` rule must stay within the 5 KB per-rule budget.
+
+### Acceptance Criteria
+
+1. Installing any agent with the TypeScript, Python, or Go backend also installs `sdlc-tools` and saves it to `.rulesrc.json`; the wrapper's monorepo plan does the same.
+2. Every tool entry in the rule names an alternative, and the removed tools (novnc-desktop, Hatch, Bilge, ses-email-client) are absent.
+3. Every backend's Repository Facts template, and the wrapper's discovered section, include the deployment owner entry.
+4. Rendering the task-system rule for `github`, `linear`, and `jira` includes only that tracker's lifecycle and leaves no conditional markers.
+5. The `tasks/todo.md` rule and the review cycle skill describe consolidation during the PR and deletion before merge.
+6. Patching a user-edited legacy `tasks/todo.md` rule with each backend yields the consolidation policy without the old merge permission, while keeping user-added bullets and sections.
+7. Automated tests cover the implicit agent in each backend, the lifecycle rendering, the `none` case, the tool entries, the deployment fact, and the rule size.
+
+## Portable User SDLC Rules
+
+### Requirements
+
+1. Ballast is the canonical source and distributor of portable, technology-agnostic user SDLC guidance, including a cross-cutting security standard. A generic project must not require Ballast project configuration, network access, or a tracker to use it.
+2. The wrapper installs a versioned and checksummed bundle into stable user data storage and marked references into active Claude Code and Codex user instruction files, respecting their supported config overrides. It preserves unrelated content, rejects edited or unrelated files, supports migration from the former dotfiles symlinks, and can remove its own content safely.
+3. Project rules instantiate generic guidance with concrete tools, controls, policies, evidence, and exceptions. They can refine but must not silently negate security requirements; conflicts and missing controls are reported according to provider precedence and authorized policy.
+4. The existing audit skill and a read-only wrapper audit distinguish installed configuration, version and checksum drift, provider discoverability, project control mapping, and observed compliance. They do not treat a reference as proof of a loaded instruction or a rule as proof of a working control. No private transcript or raw telemetry is transferred by these commands.
+
+### Acceptance Criteria
+
+1. Tests cover fresh and repeat install, update, migration, removal, both providers, custom content, missing and duplicate references, drifted and stale versions, paths with spaces, config overrides, and generic and Ballast-configured projects.
+2. The audit reports missing, outdated, drifted, inaccessible, configured, and unknown states when appropriate, including security mapping gaps and the limit of static evidence.
+3. Dotfiles can remove its old stage files without leaving a broken legacy link before the new Ballast installer runs.

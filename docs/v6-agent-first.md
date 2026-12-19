@@ -1,0 +1,46 @@
+# Ballast v6 agent-first workflow
+
+## Scope and commands
+
+`ballast setup` is the one-time **user** bootstrap. It detects installed Claude Code and Codex CLIs, installs the versioned portable SDLC bundle and management skill in their active user config directories, and registers `ballast mcp serve` as a user-scoped local stdio server through each provider's own CLI. It never installs rules into the current repository. `ballast setup --status` is read-only; `--target claude,codex` selects agents and `--no-mcp` leaves MCP registration for later. An existing `ballast` MCP entry with different settings is reported as a conflict and left alone. A failed step leaves prior successful steps in a recoverable state; rerun setup after fixing the cause.
+
+From an existing repository, ask the agent to **"setup Ballast in my repo"**. The installed skill directs it to inspect and plan through Ballast MCP, decide from actual repo evidence, apply authorized local changes, then audit and summarize. Repository rules instantiate the portable standards with concrete commands, security controls, acceptance evidence, and policy. A project without `.rulesrc.json` remains a valid generic software project. No project rule is inferred from a user-level reference alone.
+
+| Command | Scope | Role in v6 |
+| --- | --- | --- |
+| `ballast setup`, `setup --status` | User | Bootstrap/update; inspect configuration |
+| `ballast mcp serve` | Local stdio | Agent tool endpoint; stdout is JSON-RPC only |
+| `ballast install` | Repository | Script and recovery path for concrete rules/config |
+| `ballast doctor` | Repository plus read-only user status | Inspect backend/config state; `--fix` repairs project tooling |
+| `ballast upgrade --patch` | Repository | Move config and generated files to the running wrapper version |
+| `ballast update` | Wrapper binary | Homebrew update, distinct from repository upgrade |
+| `ballast install-cli` | Repository local tools | Repair backend executables only |
+| `ballast setup-dev` | Repository development environment | Prepare project toolchain; distinct from user bootstrap |
+| `ballast user-rules`, `ballast user-skill` | User | Compatible narrow install/status/remove recovery commands |
+
+Existing v5 `user-skill` and `user-rules` commands remain supported for automation and dotfiles PR #3. That PR's call to `ballast user-rules install` continues to work; after installing v6, `ballast setup` adds the management skill and MCP entry. The old dotfiles handoff must remain readable until user-space migration has run. Do not use `setup-dev` as a replacement for `setup` or infer that `update` changes project rules.
+
+The v6 management skill carries a content checksum. Setup preserves an edited skill and any older marker-only skill whose content cannot be verified; it reports the conflict while continuing the independent MCP registration step. Review that file before explicitly replacing it with `ballast user-skill install --force`. Removal also retains unverified or edited skills, so uninstall cannot erase custom content.
+
+## MCP tools and boundaries
+
+All tools take an absolute software project root. A nested path, relative path, or path without a repository/language marker is refused. The server exposes no arbitrary file read/write, shell, network, credential, or telemetry tool.
+
+| Tool | Effect |
+| --- | --- |
+| `ballast_inspect` | Read config, detected language profiles and presence of target surfaces |
+| `ballast_status` | Read a concise local project config and version status |
+| `ballast_plan` | Read-only suggested install or upgrade and decision points |
+| `ballast_audit` | Run the existing read-only SDLC/security mapping audit; reports unknown provider compliance |
+| `ballast_apply` | Call existing wrapper `install` or `upgrade --patch` with validated args; requires `confirm=true`, and `allowExisting=true` for an explicit patch of existing project files |
+
+`ballast_apply` rejects symlinks in managed project surfaces and accepts no arbitrary shell command. The `confirm` argument records the agent's claim of user or policy authorization; the provider's tool permission prompt and the user's instructions remain the real approval boundary. The tool does not merge, push, deploy, publish, or install user configuration. It does not return subprocess logs on failure, reducing accidental disclosure; the user can run the reported CLI command locally for details. A successful command still needs `ballast_inspect`, `ballast_audit`, repository tests, and review of the diff. Dependency installation by the CLI can contact configured package registries and execute their scripts; no Ballast tool sends project content or telemetry to Ballast.
+
+## Migration and verification
+
+1. Upgrade the wrapper to v6 by the documented package workflow, then run `ballast setup` in a trusted local shell. It preserves surrounding user instructions and existing unrelated MCP entries. Repeated setup refreshes owned content. It reports conflicts instead of replacing a different `ballast` MCP command.
+2. Restart each provider. `ballast setup --status`, `claude mcp get ballast`, and `codex mcp get ballast --json` can verify configuration, but cannot prove a model loaded the core or a stage file. Verify that in a fresh authenticated agent session before claiming observed compliance.
+3. In a repository, use the agent skill and MCP tools; inspect the diff and run the project checks. `ballast user-rules audit` and `ballast-audit` distinguish configured files from observed behavior. Missing or invalid targets in `.rulesrc.json` are unknown, not fabricated gaps.
+4. For rollback, `claude mcp remove ballast --scope user` or `codex mcp remove ballast` removes the provider MCP entry when it is the Ballast entry. `ballast user-skill remove` and `ballast user-rules remove` remove Ballast-managed user files and marked references; the shared rules bundle is retained if another or unverified provider home may still use it. Existing repository changes are reviewed and reverted through normal Git workflow, not by deleting arbitrary files.
+
+Provider-specific loading and MCP config were checked against the [Claude MCP documentation](https://code.claude.com/docs/en/mcp) and [Codex MCP documentation](https://developers.openai.com/codex/mcp), then checked with the installed provider CLIs in disposable homes. Claude stores user-scoped MCP entries in `.claude.json` under `CLAUDE_CONFIG_DIR` when set; Codex stores them in `CODEX_HOME/config.toml`. Claude and Codex accepted a local stdio entry whose command path contains spaces. Provider authentication and a live model session are separate checks.

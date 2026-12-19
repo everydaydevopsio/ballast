@@ -261,7 +261,7 @@ describe('install', () => {
       });
       expect(result).toEqual({
         targets: ['cursor'],
-        agents: ['linting', 'git-hooks'],
+        agents: ['linting', 'git-hooks', 'sdlc-tools'],
         skills: []
       });
     });
@@ -299,7 +299,7 @@ describe('install', () => {
       });
       expect(result).toEqual({
         targets: ['opencode'],
-        agents: ['linting', 'cicd', 'git-hooks'],
+        agents: ['linting', 'cicd', 'git-hooks', 'sdlc-tools'],
         skills: ['owasp-security-scan']
       });
     });
@@ -323,7 +323,7 @@ describe('install', () => {
       });
       expect(result).toEqual({
         targets: ['cursor'],
-        agents: ['linting', 'git-hooks'],
+        agents: ['linting', 'git-hooks', 'sdlc-tools'],
         skills: []
       });
     });
@@ -342,7 +342,7 @@ describe('install', () => {
       });
       expect(result).toEqual({
         targets: ['cursor', 'claude'],
-        agents: ['linting', 'git-hooks'],
+        agents: ['linting', 'git-hooks', 'sdlc-tools'],
         skills: ['owasp-security-scan']
       });
     });
@@ -366,7 +366,7 @@ describe('install', () => {
 
         expect(result).toEqual({
           targets: ['cursor'],
-          agents: ['linting', 'git-hooks'],
+          agents: ['linting', 'git-hooks', 'sdlc-tools'],
           skills: []
         });
       } finally {
@@ -1352,7 +1352,7 @@ This section should be gone after force.
         force: false,
         saveConfig: false
       });
-      expect(result.installed).toEqual(['git-hooks']);
+      expect(result.installed).toEqual(['git-hooks', 'sdlc-tools']);
       expect(result.skipped).toContain('linting');
       expect(
         fs.readFileSync(path.join(cursorDir, 'typescript-linting.mdc'), 'utf8')
@@ -1469,7 +1469,7 @@ Keep my custom responsibilities.
       const config = loadConfig(tmpDir);
       expect(config).toEqual({
         targets: ['claude'],
-        agents: ['linting', 'local-dev', 'git-hooks'],
+        agents: ['linting', 'local-dev', 'git-hooks', 'sdlc-tools'],
         ballastVersion: BALLAST_VERSION,
         languages: ['typescript'],
         paths: { typescript: ['.'] },
@@ -1569,7 +1569,7 @@ Keep my custom responsibilities.
       const config = loadConfig(tmpDir, 'go');
       expect(config).toEqual({
         targets: ['claude'],
-        agents: ['linting', 'local-dev', 'git-hooks'],
+        agents: ['linting', 'local-dev', 'git-hooks', 'sdlc-tools'],
         ballastVersion: BALLAST_VERSION,
         languages: ['go'],
         paths: { go: ['.'] },
@@ -1769,9 +1769,10 @@ Keep my custom responsibilities.
         force: false,
         saveConfig: false
       });
-      expect(result.installed).toEqual(['docs']);
+      expect(result.installed).toEqual(['docs', 'sdlc-tools']);
       expect(result.installedRules).toEqual([
-        expect.objectContaining({ agentId: 'docs', ruleSuffix: '' })
+        expect.objectContaining({ agentId: 'docs', ruleSuffix: '' }),
+        expect.objectContaining({ agentId: 'sdlc-tools', ruleSuffix: '' })
       ]);
       const docsFile = path.join(tmpDir, '.cursor', 'rules', 'docs.mdc');
       expect(fs.existsSync(docsFile)).toBe(true);
@@ -1789,8 +1790,8 @@ Keep my custom responsibilities.
         force: false,
         saveConfig: false
       });
-      expect(result.installed).toEqual(['local-dev']);
-      expect(result.installedRules.length).toBe(4);
+      expect(result.installed).toEqual(['local-dev', 'sdlc-tools']);
+      expect(result.installedRules.length).toBe(5);
       const envFile = path.join(
         tmpDir,
         '.cursor',
@@ -1834,10 +1835,10 @@ Keep my custom responsibilities.
         force: false,
         saveConfig: false
       });
-      expect(result.installed).toEqual(['publishing']);
+      expect(result.installed).toEqual(['publishing', 'sdlc-tools']);
       // No deployment model configured, so the deployment-only web/api variants
       // are left out of the always-loaded rule set.
-      expect(result.installedRules.length).toBe(5);
+      expect(result.installedRules.length).toBe(6);
       for (const suffix of ['web', 'api']) {
         expect(
           fs.existsSync(
@@ -1926,8 +1927,8 @@ Keep my custom responsibilities.
         saveConfig: false
       });
 
-      expect(result.installed).toEqual(['publishing']);
-      expect(result.installedRules).toHaveLength(3);
+      expect(result.installed).toEqual(['publishing', 'sdlc-tools']);
+      expect(result.installedRules).toHaveLength(4);
       expect(result.installedRules).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ agentId: 'publishing', ruleSuffix: '' }),
@@ -1984,8 +1985,8 @@ Keep my custom responsibilities.
         saveConfig: false
       });
 
-      expect(result.installed).toEqual(['publishing']);
-      expect(result.installedRules).toHaveLength(5);
+      expect(result.installed).toEqual(['publishing', 'sdlc-tools']);
+      expect(result.installedRules).toHaveLength(6);
       for (const suffix of ['apps', 'cli', 'libraries', 'sdks']) {
         expect(
           fs.existsSync(
@@ -2017,7 +2018,12 @@ Keep my custom responsibilities.
         force: false,
         saveConfig: false
       });
-      expect(result.installed).toEqual(['linting', 'cicd', 'git-hooks']);
+      expect(result.installed).toEqual([
+        'linting',
+        'cicd',
+        'git-hooks',
+        'sdlc-tools'
+      ]);
       expect(result.errors).toHaveLength(1);
       expect(result.errors[0]).toEqual({
         agent: 'unknown-agent',
@@ -2877,7 +2883,7 @@ Read and follow these rule files in \`.codex/rules/\` when they apply:
       const raw = JSON.parse(
         fs.readFileSync(path.join(tmpDir, '.rulesrc.json'), 'utf8')
       );
-      expect(raw.agents).toEqual(['linting', 'git-hooks']);
+      expect(raw.agents).toEqual(['linting', 'git-hooks', 'sdlc-tools']);
       expect(raw.skills).toEqual(['owasp-security-scan', 'ballast-audit']);
       expect(
         fs.existsSync(
@@ -2908,7 +2914,7 @@ Read and follow these rule files in \`.codex/rules/\` when they apply:
       const raw = JSON.parse(
         fs.readFileSync(path.join(tmpDir, '.rulesrc.json'), 'utf8')
       );
-      expect(raw.agents).toEqual(['linting', 'git-hooks']);
+      expect(raw.agents).toEqual(['linting', 'git-hooks', 'sdlc-tools']);
       expect(raw.skills).toEqual(['owasp-security-scan', 'ballast-audit']);
     });
 

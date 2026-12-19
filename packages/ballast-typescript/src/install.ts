@@ -64,6 +64,10 @@ function withImplicitAgents(agents: string[]): string[] {
   if (next.includes('testing') && !next.includes('testing-process')) {
     next.push('testing-process');
   }
+  // Every Ballast-managed repository gets the SDLC tool guidance.
+  if (next.length > 0 && !next.includes('sdlc-tools')) {
+    next.push('sdlc-tools');
+  }
   return next;
 }
 

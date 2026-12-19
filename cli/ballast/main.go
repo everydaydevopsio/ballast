@@ -198,7 +198,7 @@ var (
 )
 
 var (
-	supportedTaskSystems      = []string{"github", "jira", "linear"}
+	supportedTaskSystems      = []string{"github", "jira", "linear", "none"}
 	supportedDeploymentModels = []string{"none", "kubernetes", "serverless", "server", "docker", "hosted"}
 	// Built-in code review agents. A repository may also name its own reviewer
 	// skill as "skill:<skill-name>", which is why this list is not the whole of
@@ -404,8 +404,17 @@ func run(args []string) int {
 	if len(forwardedArgs) > 0 && forwardedArgs[0] == "setup-dev" {
 		return runSetupDev(forwardedArgs[1:])
 	}
+	if len(forwardedArgs) > 0 && forwardedArgs[0] == "setup" {
+		return runSetup(forwardedArgs[1:])
+	}
+	if len(forwardedArgs) > 0 && forwardedArgs[0] == "mcp" {
+		return runMCP(forwardedArgs[1:])
+	}
 	if len(forwardedArgs) > 0 && forwardedArgs[0] == "user-skill" {
 		return runUserSkill(forwardedArgs[1:])
+	}
+	if len(forwardedArgs) > 0 && forwardedArgs[0] == "user-rules" {
+		return runUserRules(forwardedArgs[1:])
 	}
 
 	if hasVersionFlag(forwardedArgs) {
@@ -613,10 +622,13 @@ func printUsage() {
 	fmt.Println("  install     Install agent rules for the detected or selected language (`--refresh-config` reuses saved .rulesrc.json settings)")
 	fmt.Println("  install-cli Install or upgrade backend CLIs (latest by default, or a specific --version)")
 	fmt.Println("  setup-dev   Prepare the repository development environment before agent work")
+	fmt.Println("  setup       Bootstrap portable user SDLC rules, Ballast management skill, and local stdio MCP for detected Claude Code and Codex agents")
+	fmt.Println("  mcp serve   Run Ballast's local stdio MCP server for agent-driven repository inspection and management")
 	fmt.Println("  doctor      Check local Ballast CLI versions and .rulesrc.json metadata (`--fix` installs/upgrades CLIs and refreshes config; add `--patch` with `--fix` to merge backend file updates during refresh)")
 	fmt.Println("  upgrade     Rewrite .rulesrc.json to the running ballast version and sync backend CLIs (`--patch` and `--force` forward to the backend refresh)")
 	fmt.Println("  update      Upgrade the ballast CLI itself via Homebrew (`brew update && brew upgrade ...`)")
 	fmt.Println("  user-skill  Install, remove, or show the user-level `ballast` skill for Claude Code and Codex (`install|remove|status`, `--target claude,codex`, `--force`)")
+	fmt.Println("  user-rules  Install, remove, or show portable user-level SDLC guidance for Claude Code and Codex")
 	fmt.Println("  help        Show help for ballast")
 	fmt.Println("  version     Print the ballast wrapper version")
 	fmt.Println()
@@ -647,10 +659,13 @@ func printUsage() {
 	fmt.Println("  ballast install --refresh-config")
 	fmt.Println("  ballast install-cli --language python")
 	fmt.Println("  ballast setup-dev")
+	fmt.Println("  ballast setup")
+	fmt.Println("  ballast setup --status")
 	fmt.Println("  ballast doctor")
 	fmt.Println("  ballast doctor --fix")
 	fmt.Println("  ballast update")
 	fmt.Println("  ballast user-skill install")
+	fmt.Println("  ballast user-rules install")
 	fmt.Println("  ballast upgrade")
 	fmt.Println("  ballast upgrade --patch")
 	fmt.Println("  ballast upgrade --force")
@@ -1293,6 +1308,17 @@ func runUpgrade(selectedLanguage language, args []string) int {
 		return 1
 	}
 
+	configPath := filepath.Join(root, ".rulesrc.json")
+	originalConfig, err := os.ReadFile(configPath)
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	configInfo, err := os.Stat(configPath)
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
 	config.BallastVersion = normalizeVersion(resolveRecordedVersion(root))
 	if err := saveMonorepoConfig(root, *config); err != nil {
 		fmt.Println(err)
@@ -1303,8 +1329,20 @@ func runUpgrade(selectedLanguage language, args []string) int {
 	if preferredSourceRoot(root) != "" {
 		installVersion = ""
 	}
-	return runDoctorFixWithVersion(root, selectedLanguage, patch, force, installVersion)
+	fix := runDoctorFixWithVersion
+	if doctorFixForUpgrade != nil {
+		fix = doctorFixForUpgrade
+	}
+	code := fix(root, selectedLanguage, patch, force, installVersion)
+	if code != 0 {
+		if err := os.WriteFile(configPath, originalConfig, configInfo.Mode().Perm()); err != nil {
+			fmt.Printf("failed to restore .rulesrc.json after upgrade failure: %v\n", err)
+		}
+	}
+	return code
 }
+
+var doctorFixForUpgrade func(string, language, bool, bool, string) int
 
 func runDoctorFix(root string, selectedLanguage language, patch bool, force bool) int {
 	return runDoctorFixWithVersion(
@@ -2865,6 +2903,7 @@ func discoverRepositoryFactsSection(root string) []string {
 		fmt.Sprintf("- Canonical config files: `%s`", withPlaceholder(configFiles, "paths agents should read before falling back to discovery")),
 		fmt.Sprintf("- Primary CI workflows: `%s`", withPlaceholder(ciWorkflows, "workflow filenames")),
 		fmt.Sprintf("- Primary release/publish workflows: `%s`", withPlaceholder(releaseWorkflows, "workflow filenames")),
+		"- Deployment owner and promotion target: `<team, GitOps repository, and environments, or none>`",
 		fmt.Sprintf("- Preferred build/test/lint/format/coverage commands: `%s`", withPlaceholder(preferredCommands, "commands")),
 		fmt.Sprintf("- Coverage threshold: `%s`", withPlaceholder(coverageThreshold, "value")),
 		fmt.Sprintf("- Generated or protected paths agents should avoid editing directly: `%s`", withPlaceholder(generatedPaths, "paths")),
@@ -3401,6 +3440,14 @@ func resolveMonorepoPlan(root string, args []string) (*monorepoPlan, error) {
 	}
 	for _, removedLanguage := range removeLanguages {
 		delete(configToSave.Tools, removedLanguage)
+	}
+	// Every Ballast-managed repository gets the SDLC tool guidance. Persist it
+	// here so the common pass installs it and stale-rule cleanup keeps it; the
+	// backends add it the same way for single-language installs. Removal-only
+	// runs invoke no backend, so adding it there would advertise a rule that
+	// was never written; the next install adds it.
+	if !cleanupOnly && !languageCleanupOnly && len(configToSave.Agents) > 0 && !slices.Contains(configToSave.Agents, "sdlc-tools") {
+		configToSave.Agents = append(configToSave.Agents, "sdlc-tools")
 	}
 	commonSelection := filterAgents(configToSave.Agents, commonAgentIDs())
 	languageSelection := filterAgents(configToSave.Agents, languageAgentIDs())

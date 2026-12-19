@@ -2,6 +2,8 @@
 
 Ballast supports TypeScript, Python, Go, Ansible, Terraform, Dart, and Docker.
 
+Portable user-level SDLC guidance for Claude Code and Codex is documented in [user-sdlc-rules.md](user-sdlc-rules.md). It installs independently of any Ballast-managed project.
+
 ## Agent Families
 
 Common agents (all language packs):
@@ -15,6 +17,7 @@ Common agents (all language packs):
 - `tasks`
 - `plan-lifecycle`
 - `spec-kit`
+- `sdlc-tools`
 
 Language-specific agents:
 
@@ -36,6 +39,7 @@ Agent | TypeScript | Python | Go | Ansible | Terraform | Dart | Docker | Guide
 `tasks` | Yes | Yes | Yes | Yes | Yes | Yes | Yes | [agents/tasks.md](agents/tasks.md)
 `plan-lifecycle` | Yes | Yes | Yes | Yes | Yes | Yes | Yes | [agents/plan-lifecycle.md](agents/plan-lifecycle.md)
 `spec-kit` | Yes | Yes | Yes | Yes | Yes | Yes | Yes | [agents/spec-kit.md](agents/spec-kit.md)
+`sdlc-tools` | Yes | Yes | Yes | Yes | Yes | Yes | Yes | [agents/sdlc-tools.md](agents/sdlc-tools.md)
 `linting` | Yes | Yes | Yes | Yes | Yes | Yes | Yes | [agents/linting.md](agents/linting.md)
 `logging` | Yes | Yes | Yes | Yes | Yes | Yes | Yes | [agents/logging.md](agents/logging.md)
 `testing` | Yes | Yes | Yes | Yes | Yes | Yes | Yes | [agents/testing.md](agents/testing.md)

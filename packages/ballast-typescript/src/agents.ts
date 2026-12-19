@@ -64,6 +64,7 @@ export const COMMON_AGENT_IDS = [
   'plan-lifecycle',
   'spec-kit',
   'testing-process',
+  'sdlc-tools',
   'core'
 ] as const;
 export const LANGUAGE_AGENT_IDS = ['linting', 'logging', 'testing'] as const;
