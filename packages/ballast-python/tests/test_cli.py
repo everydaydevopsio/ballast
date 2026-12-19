@@ -2765,6 +2765,76 @@ Canonical content.
         self.assertIn("  read: false", merged)
         self.assertIn("  write: true", merged)
 
+    def test_patch_replaces_folded_legacy_description_without_losing_team_metadata(
+        self,
+    ) -> None:
+        existing = """---
+description: >- # generated before the policy update
+  Branch-local TODO tracking - manage tasks/todo.md
+  and triage before PR
+owner: team
+---
+
+## Team notes
+
+Keep this section.
+"""
+        canonical = """---
+description: Branch-local TODO tracking - manage tasks/todo.md and consolidate it during the PR
+---
+
+## Team notes
+
+Canonical section.
+"""
+
+        merged = cli.patch_rule_content(existing, canonical, "cursor")
+
+        self.assertIn(
+            "description: Branch-local TODO tracking - manage tasks/todo.md and consolidate it during the PR",
+            merged,
+        )
+        self.assertIn("owner: team", merged)
+        self.assertIn("Keep this section.", merged)
+
+    def test_legacy_description_parser_handles_quoted_content_and_comments(
+        self,
+    ) -> None:
+        self.assertEqual(cli.yaml_scalar_value("malformed"), "")
+        self.assertEqual(
+            cli.yaml_scalar_value("description: 'it''s old' # team's note"), "it's old"
+        )
+        self.assertEqual(
+            cli.yaml_scalar_value('description: "escaped \\"quote\\"" # note'),
+            'escaped "quote"',
+        )
+        self.assertEqual(
+            cli.yaml_scalar_value("description: 'value' trailing"), "'value' trailing"
+        )
+        self.assertEqual(
+            cli.yaml_scalar_value("description: 'unfinished"), "'unfinished"
+        )
+
+    def test_patch_preserves_team_additions_when_replacement_section_is_absent(
+        self,
+    ) -> None:
+        existing = """## Before Creating a PR
+
+When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items, unresolved acceptance criteria, missing test evidence, and unfinished outcome notes.
+Do not proceed with the PR until each remaining item has been triaged:
+1. Resolve it now.
+2. Promote it to the configured task system and record the issue link.
+3. Remove it only if it is no longer relevant.
+
+Keep the team-specific sign-off.
+"""
+        canonical = "## Current rule\n\nUse the current workflow.\n"
+
+        merged = cli.patch_rule_content(existing, canonical, "codex")
+
+        self.assertIn("Keep the team-specific sign-off.", merged)
+        self.assertNotIn("Do not proceed with the PR until", merged)
+
     def test_patch_codex_agents_md_ignores_heading_inside_code_fence(self) -> None:
         existing = """# AGENTS.md
 
