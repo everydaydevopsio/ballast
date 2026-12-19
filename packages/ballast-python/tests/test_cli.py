@@ -1639,7 +1639,10 @@ class PatchInstallTests(unittest.TestCase):
     def test_gitignore_symlink_does_not_modify_external_file(self) -> None:
         if os.name == "nt":
             self.skipTest("symlink creation needs elevated Windows privileges")
-        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside_dir:
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            tempfile.TemporaryDirectory() as outside_dir,
+        ):
             root = Path(tmp)
             outside = Path(outside_dir) / "outside"
             outside.write_text("mine\n", encoding="utf-8")
