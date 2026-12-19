@@ -239,6 +239,14 @@ func ensureSetupMCP(target, cli, executable string) (string, error) {
 	}
 	args = append(args, "ballast", "--", executable, "mcp", "serve")
 	command := exec.CommandContext(ctx, cli, args...)
+	if target == "codex" {
+		neutral, cleanup, err := neutralProviderDir()
+		if err != nil {
+			return "unknown", err
+		}
+		defer cleanup()
+		command.Dir = neutral
+	}
 	command.Env = append(os.Environ(), "DO_NOT_TRACK=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
 	output, err := command.CombinedOutput()
 	if err != nil {
@@ -286,6 +294,12 @@ func setupMCPState(target, cli, executable string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, cli, "mcp", "list", "--json")
+	neutral, cleanup, err := neutralProviderDir()
+	if err != nil {
+		return "unknown", err
+	}
+	defer cleanup()
+	command.Dir = neutral
 	command.Env = append(os.Environ(), "DO_NOT_TRACK=1")
 	output, err := command.Output()
 	if err != nil {
@@ -318,6 +332,14 @@ func setupMCPState(target, cli, executable string) (string, error) {
 		}
 	}
 	return "missing", nil
+}
+
+func neutralProviderDir() (string, func(), error) {
+	dir, err := os.MkdirTemp("", "ballast-provider-inspect-")
+	if err != nil {
+		return "", nil, err
+	}
+	return dir, func() { _ = os.Remove(dir) }, nil
 }
 
 func setupMCPConfigPath(target string) (string, error) {

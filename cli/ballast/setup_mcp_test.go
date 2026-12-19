@@ -189,6 +189,60 @@ func TestSetupReportsDisabledCodexMCPWithoutReplacingIt(t *testing.T) {
 	}
 }
 
+func TestSetupIgnoresProjectOnlyCodexMCPEntry(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake provider executable uses POSIX shell")
+	}
+	_, _, codexHome := rulesTestHomes(t)
+	project := t.TempDir()
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, "ballast")
+	cli := filepath.Join(bin, "codex")
+	state := filepath.Join(codexHome, "user-mcp-state.json")
+	server := []map[string]any{{"name": "ballast", "enabled": true, "transport": map[string]any{"type": "stdio", "command": launcher, "args": []string{"mcp", "serve"}}}}
+	data, err := json.Marshal(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(codexHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BALLAST_PROJECT_ROOT", project)
+	t.Setenv("BALLAST_PROJECT_ENTRY", string(data))
+	t.Setenv("BALLAST_USER_ENTRY", string(data))
+	t.Setenv("BALLAST_USER_STATE", state)
+	script := `#!/bin/sh
+if [ "$2" = list ]; then
+  if [ -f "$BALLAST_USER_STATE" ]; then cat "$BALLAST_USER_STATE";
+  elif [ "$PWD" = "$BALLAST_PROJECT_ROOT" ]; then printf '%s' "$BALLAST_PROJECT_ENTRY";
+  else printf '[]'; fi
+  exit 0
+fi
+if [ "$2" = add ]; then printf '%s' "$BALLAST_USER_ENTRY" > "$BALLAST_USER_STATE"; exit 0; fi
+exit 1
+`
+	if err := os.WriteFile(cli, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	previousDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(project); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(previousDir) })
+	if state, err := setupMCPState("codex", cli, launcher); err != nil || state != "missing" {
+		t.Fatalf("project-only entry masked user state: %s %v", state, err)
+	}
+	if state, err := ensureSetupMCP("codex", cli, launcher); err != nil || state != "configured" {
+		t.Fatalf("user entry was not registered: %s %v", state, err)
+	}
+	if _, err := os.Stat(state); err != nil {
+		t.Fatal("user entry missing")
+	}
+}
+
 func TestSetupStatusDetectsMissingAndDamagedBundle(t *testing.T) {
 	data, _, _ := rulesTestHomes(t)
 	if code := run([]string{"user-rules", "install"}); code != 0 {
