@@ -1682,6 +1682,30 @@ Keep my custom responsibilities.
       ).toBe(true);
     });
 
+    test('does not follow a .gitignore symlink', () => {
+      if (process.platform === 'win32') return;
+      const outside = path.join(os.tmpdir(), `ballast-gitignore-${Date.now()}`);
+      fs.writeFileSync(outside, 'mine\n');
+      try {
+        fs.symlinkSync(outside, path.join(tmpDir, '.gitignore'));
+        const result = install({
+          projectRoot: tmpDir,
+          target: 'cursor',
+          agents: ['linting'],
+          force: false,
+          saveConfig: false
+        });
+        expect(result.errors).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ agent: 'gitignore' })
+          ])
+        );
+        expect(fs.readFileSync(outside, 'utf8')).toBe('mine\n');
+      } finally {
+        fs.rmSync(outside, { force: true });
+      }
+    });
+
     test('installs multiple agents', () => {
       const result = install({
         projectRoot: tmpDir,

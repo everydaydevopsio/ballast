@@ -265,6 +265,30 @@ func bundleHasOtherReferences(dir string) (bool, error) {
 		return true, nil
 	}
 	for _, path := range refs.Paths {
+		if !filepath.IsAbs(path) {
+			// An older registry may contain a relative override whose meaning
+			// changes with the working directory. Keep the bundle rather than
+			// risk stranding that provider's instructions.
+			return true, nil
+		}
+		if filepath.Base(path) == "AGENTS.md" {
+			override := filepath.Join(filepath.Dir(path), "AGENTS.override.md")
+			if info, err := os.Lstat(override); err == nil {
+				if !info.Mode().IsRegular() {
+					return true, nil
+				}
+				content, err := os.ReadFile(override)
+				if err != nil {
+					return true, err
+				}
+				// Overrides are edited manually and may omit Ballast markers.
+				if strings.Contains(string(content), rulesBegin) || strings.Contains(string(content), filepath.Join(dir, "AGENTS.md")) {
+					return true, nil
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return true, err
+			}
+		}
 		info, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue

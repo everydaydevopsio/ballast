@@ -484,6 +484,14 @@ function ensureGitignoreEntry(projectRoot: string, entry: string): void {
     return;
   }
 
+  try {
+    if (!fs.lstatSync(gitignorePath).isFile()) {
+      throw new Error(`.gitignore is not a regular file: ${gitignorePath}`);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+
   if (!fs.existsSync(gitignorePath)) {
     fs.writeFileSync(gitignorePath, `${normalizedEntry}\n`, 'utf8');
     return;

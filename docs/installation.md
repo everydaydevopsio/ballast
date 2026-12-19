@@ -73,6 +73,8 @@ ballast setup --no-mcp                # offline recovery when provider MCP setup
 
 Re-run `ballast setup` after `ballast update`. It leaves a conflicting existing MCP entry untouched and reports a partial failure that can be fixed and retried. Claude's user MCP entry is installed with `claude mcp add --scope user` in its actual config directory; Codex uses `codex mcp add` and `CODEX_HOME/config.toml`. Provider CLIs perform the config write. `ballast user-skill` and `ballast user-rules` are narrow recovery and uninstall commands; they remain supported for dotfiles PR #3 compatibility. See [the user skill guide](skills/ballast-user-skill.md) and [the v6 command and MCP guide](v6-agent-first.md).
 
+For MCP setup, `ballast` must be on `PATH` and resolve to the running wrapper. The registered command uses that stable launcher path so package upgrades do not strand the provider. If the path is missing or points at another release, setup still installs the portable rules and skill but reports MCP as unavailable until you correct `PATH` and rerun it.
+
 ## Package Commands
 
 ### TypeScript Package (`@everydaydevopsio/ballast`)

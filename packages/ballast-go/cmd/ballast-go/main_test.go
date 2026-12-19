@@ -571,6 +571,26 @@ func TestInstallRecordsGitignoreErrorAndContinues(t *testing.T) {
 	}
 }
 
+func TestEnsureGitignoreEntryRejectsSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs elevated Windows privileges")
+	}
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, ".gitignore")); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureGitignoreEntry(root, ".ballast/"); err == nil {
+		t.Fatal("symlink was followed")
+	}
+	if data, err := os.ReadFile(outside); err != nil || string(data) != "mine\n" {
+		t.Fatal("outside file changed")
+	}
+}
+
 func TestInstallSupportsPublishingAgent(t *testing.T) {
 	tmpDir := t.TempDir()
 

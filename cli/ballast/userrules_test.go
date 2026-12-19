@@ -28,6 +28,59 @@ func rulesTestHomes(t *testing.T) (string, string, string) {
 	return data, claude, codex
 }
 
+func TestUserRulesRejectRelativeProviderOverrideWithoutWriting(t *testing.T) {
+	data, _, _ := rulesTestHomes(t)
+	t.Setenv("CODEX_HOME", "relative-codex")
+	if code := run([]string{"user-rules", "install"}); code == 0 {
+		t.Fatal("relative provider override accepted")
+	}
+	if _, err := os.Stat(filepath.Join(data, "ballast", "sdlc", "AGENTS.md")); !os.IsNotExist(err) {
+		t.Fatalf("bundle partially installed: %v", err)
+	}
+}
+
+func TestUserRulesRemovalRetainsCodexOverrideReference(t *testing.T) {
+	data, _, codex := rulesTestHomes(t)
+	if code := run([]string{"user-rules", "install"}); code != 0 {
+		t.Fatal(code)
+	}
+	core := filepath.Join(data, "ballast", "sdlc", "AGENTS.md")
+	override := filepath.Join(codex, "AGENTS.override.md")
+	if err := os.WriteFile(override, []byte("Read "+core+" for SDLC guidance.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := run([]string{"user-rules", "remove"}); code != 0 {
+		t.Fatal(code)
+	}
+	if _, err := os.Stat(core); err != nil {
+		t.Fatal("override reference was stranded")
+	}
+	if err := os.Remove(override); err != nil {
+		t.Fatal(err)
+	}
+	if code := run([]string{"user-rules", "remove"}); code != 0 {
+		t.Fatal(code)
+	}
+	if _, err := os.Stat(core); !os.IsNotExist(err) {
+		t.Fatalf("unreferenced bundle retained: %v", err)
+	}
+}
+
+func TestUserRulesLegacyRelativeRegistryRetainsBundle(t *testing.T) {
+	data, _, _ := rulesTestHomes(t)
+	dir := filepath.Join(data, "ballast", "sdlc")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRulesReferences(dir, rulesReferences{Paths: []string{"relative/AGENTS.md"}}); err != nil {
+		t.Fatal(err)
+	}
+	keep, err := bundleHasOtherReferences(dir)
+	if err != nil || !keep {
+		t.Fatalf("relative legacy entry was not retained: %v", err)
+	}
+}
+
 func TestUserRulesFreshRepeatAndRemove(t *testing.T) {
 	data, claude, codex := rulesTestHomes(t)
 	claudeFile := filepath.Join(claude, "CLAUDE.md")

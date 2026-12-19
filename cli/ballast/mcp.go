@@ -269,12 +269,16 @@ func callBallastMCP(name string, args mcpToolArgs) (string, error) {
 			}
 			if !args.AllowExisting {
 				for _, target := range args.Targets {
-					path := targetRulesRoot(root, target)
+					paths := []string{targetRulesRoot(root, target)}
 					if target == "claude" || target == "codex" || target == "gemini" {
-						path = supportFilePath(root, target)
+						paths = append(paths, supportFilePath(root, target), filepath.Join(root, "."+target, "skills"))
 					}
-					if _, err := os.Stat(path); err == nil {
-						return "", fmt.Errorf("existing %s files require an explicit patch decision", target)
+					for _, path := range paths {
+						if _, err := os.Lstat(path); err == nil {
+							return "", fmt.Errorf("existing %s files require an explicit patch decision", target)
+						} else if !errors.Is(err, os.ErrNotExist) {
+							return "", err
+						}
 					}
 				}
 			}
@@ -356,15 +360,18 @@ func redactMCPAuditPaths(report string) string {
 	lines := strings.Split(report, "\n")
 	for i, line := range lines {
 		if strings.HasPrefix(line, "claude reference:") || strings.HasPrefix(line, "codex reference:") {
-			if start := strings.Index(line, " ("); start >= 0 {
+			if start := strings.LastIndex(line, " ("); start >= 0 {
 				lines[i] = line[:start] + " (provider path withheld)"
 			}
+		} else if strings.HasPrefix(line, "codex discoverability:") {
+			lines[i] = "codex discoverability: unknown (AGENTS.override.md takes precedence; provider path withheld)"
 		}
 	}
 	return strings.Join(lines, "\n")
 }
 
 var mcpInvokeCLI = executeMCPCLI
+var mcpCLITimeout = 2 * time.Minute
 
 var mcpName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
 
@@ -399,7 +406,7 @@ func checkedMCPRoot(root string) (string, error) {
 }
 
 func preflightMCPWrites(root string) error {
-	for _, name := range []string{".rulesrc.json", ".ballast", ".claude", ".codex", ".cursor", ".gemini", ".opencode", "AGENTS.md", "CLAUDE.md", "GEMINI.md"} {
+	for _, name := range []string{".rulesrc.json", ".gitignore", ".ballast", ".claude", ".codex", ".cursor", ".gemini", ".opencode", "AGENTS.md", "CLAUDE.md", "GEMINI.md"} {
 		path := filepath.Join(root, name)
 		info, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -411,7 +418,7 @@ func preflightMCPWrites(root string) error {
 		if info.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("write refused through project symlink: %s", name)
 		}
-		if info.IsDir() {
+		if info.IsDir() && name != ".ballast" {
 			count := 0
 			if err := filepath.WalkDir(path, func(child string, entry os.DirEntry, walkErr error) error {
 				if walkErr != nil {
@@ -430,6 +437,43 @@ func preflightMCPWrites(root string) error {
 			}
 		}
 	}
+	// Backend package managers create legitimate links within node_modules and
+	// virtual environments. Check only directories that Ballast itself creates
+	// or writes through; do not reject package-managed executable links.
+	for _, name := range []string{".ballast/bin", ".ballast/tools", ".ballast/tools/typescript", ".ballast/tools/typescript/node_modules", ".ballast/tools/python"} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("write refused through project symlink or non-directory: %s", name)
+		}
+	}
+	for _, name := range []string{".ballast/bin/ballast-go", ".ballast/bin/ballast-python", ".ballast/tools/typescript/node_modules/.bin/ballast-typescript"} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return fmt.Errorf("write refused through unresolved backend symlink: %s: %w", name, err)
+		}
+		rel, err := filepath.Rel(filepath.Join(root, ".ballast"), real)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("write refused through external backend symlink: %s", name)
+		}
+	}
 	return nil
 }
 
@@ -438,19 +482,43 @@ func executeMCPCLI(root string, args ...string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), mcpCLITimeout)
 	defer cancel()
 	command := exec.CommandContext(ctx, executable, args...)
 	command.Dir = root
-	var output bytes.Buffer
+	prepareMCPProcess(command)
+	command.Cancel = func() error { return stopMCPProcessTree(command) }
+	command.WaitDelay = 5 * time.Second
+	output := boundedMCPOutput{limit: 32 * 1024}
 	command.Stdout = &output
 	command.Stderr = &output
 	if err := command.Run(); err != nil {
 		return "", fmt.Errorf("Ballast %s failed (%v); run the same CLI command locally for details; no tool output was shared", args[0], err)
 	}
 	text := output.String()
-	if len(text) > 32*1024 {
-		text = text[:32*1024] + "\n[output truncated]"
+	if output.truncated {
+		text += "\n[output truncated]"
 	}
 	return text, nil
+}
+
+type boundedMCPOutput struct {
+	bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (output *boundedMCPOutput) Write(data []byte) (int, error) {
+	length := len(data)
+	if remaining := output.limit - output.Len(); remaining > 0 {
+		if remaining < length {
+			_, _ = output.Buffer.Write(data[:remaining])
+			output.truncated = true
+			return length, nil
+		}
+		_, _ = output.Buffer.Write(data)
+	} else if length > 0 {
+		output.truncated = true
+	}
+	return length, nil
 }

@@ -4,17 +4,58 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("BALLAST_MCP_TEST_GRANDCHILD") == "1" {
+		time.Sleep(500 * time.Millisecond)
+		_ = os.WriteFile(os.Getenv("BALLAST_MCP_TEST_MARKER"), []byte("survived"), 0o600)
+		os.Exit(0)
+	}
+	if os.Getenv("BALLAST_MCP_TEST_CHILD") == "1" {
+		child := exec.Command(os.Args[0], "mcp", "grandchild")
+		child.Env = append(os.Environ(), "BALLAST_MCP_TEST_CHILD=0", "BALLAST_MCP_TEST_GRANDCHILD=1")
+		child.Stdout, child.Stderr = os.Stdout, os.Stderr
+		if err := child.Start(); err != nil {
+			os.Exit(2)
+		}
+		_ = child.Wait()
+		os.Exit(0)
+	}
 	if os.Getenv("BALLAST_MCP_TEST_HELPER") == "1" {
 		os.Exit(run(os.Args[1:]))
 	}
 	os.Exit(m.Run())
+}
+
+func TestMCPTimeoutStopsChildInstaller(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("process group check uses Unix semantics")
+	}
+	root := t.TempDir()
+	marker := filepath.Join(root, "survived")
+	t.Setenv("BALLAST_MCP_TEST_CHILD", "1")
+	t.Setenv("BALLAST_MCP_TEST_MARKER", marker)
+	previous := mcpCLITimeout
+	mcpCLITimeout = 200 * time.Millisecond
+	t.Cleanup(func() { mcpCLITimeout = previous })
+	start := time.Now()
+	if _, err := executeMCPCLI(root, "mcp", "child"); err == nil {
+		t.Fatal("timed-out installer reported success")
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Fatal("timeout left inherited output pipes open")
+	}
+	time.Sleep(550 * time.Millisecond)
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("grandchild continued after timeout: %v", err)
+	}
 }
 
 func TestSetupInstallsTwoAgentsWithoutTouchingCustomInstructions(t *testing.T) {
@@ -71,7 +112,10 @@ func TestSetupRegistersBothProvidersAndRetriesIdempotently(t *testing.T) {
 		t.Skip("fake provider executables use POSIX shell")
 	}
 	_, claude, codex := rulesTestHomes(t)
-	bin := t.TempDir()
+	bin := filepath.Join(t.TempDir(), "agent bin with spaces")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	claudeCLI := `#!/bin/sh
 if [ "$1" = mcp ] && [ "$2" = add ]; then
   mkdir -p "$CLAUDE_CONFIG_DIR"
@@ -101,7 +145,10 @@ exit 1
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("BALLAST_TEST_EXEC", executable)
+	if err := os.Symlink(executable, filepath.Join(bin, "ballast")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BALLAST_TEST_EXEC", filepath.Join(bin, "ballast"))
 	t.Setenv("BALLAST_CODEX_MCP_STATE", filepath.Join(codex, "mcp-state.json"))
 	if err := os.MkdirAll(codex, 0o755); err != nil {
 		t.Fatal(err)
@@ -111,14 +158,29 @@ exit 1
 			t.Fatalf("setup %d: %d", i, code)
 		}
 	}
-	if state, err := setupMCPState("claude", filepath.Join(bin, "claude"), executable); err != nil || state != "configured" {
+	if state, err := setupMCPState("claude", filepath.Join(bin, "claude"), filepath.Join(bin, "ballast")); err != nil || state != "configured" {
 		t.Fatalf("claude state: %s %v", state, err)
 	}
-	if state, err := setupMCPState("codex", filepath.Join(bin, "codex"), executable); err != nil || state != "configured" {
+	if state, err := setupMCPState("codex", filepath.Join(bin, "codex"), filepath.Join(bin, "ballast")); err != nil || state != "configured" {
 		t.Fatalf("codex state: %s %v", state, err)
 	}
 	if _, err := os.Stat(filepath.Join(claude, "CLAUDE.md")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSetupRejectsStaleBallastOnPath(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "ballast"), []byte("stale"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stableMCPLauncher(executable); err == nil || !strings.Contains(err.Error(), "not the running executable") {
+		t.Fatalf("stale launcher accepted: %v", err)
 	}
 }
 
@@ -306,14 +368,86 @@ func TestMCPMutationRequiresConfirmationAndRejectsTraversal(t *testing.T) {
 	if err := os.Remove(filepath.Join(project, ".codex")); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(project, ".ballast", "tools"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(project, ".ballast", "tools", "typescript")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := callBallastMCP("ballast_apply", mcpToolArgs{Root: project, Action: "install", Targets: []string{"codex"}, Confirm: true}); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("nested tool symlink write accepted: %v", err)
+	}
+}
+
+func TestMCPRequiresPatchDecisionForExistingSkillWithoutManifest(t *testing.T) {
+	project := t.TempDir()
+	if err := os.Mkdir(filepath.Join(project, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	skill := filepath.Join(project, ".claude", "skills", "ballast-audit", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(skill), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(skill, []byte("custom skill\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := callBallastMCP("ballast_apply", mcpToolArgs{Root: project, Action: "install", Targets: []string{"claude"}, Confirm: true}); err == nil || !strings.Contains(err.Error(), "patch decision") {
+		t.Fatalf("existing skill was not protected: %v", err)
+	}
+	if data, err := os.ReadFile(skill); err != nil || string(data) != "custom skill\n" {
+		t.Fatal("existing skill changed")
+	}
+}
+
+func TestMCPAllowsBackendLauncherLinksButRejectsWriteRedirects(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires elevated Windows privileges")
+	}
+	project := t.TempDir()
+	bin := filepath.Join(project, ".ballast", "tools", "typescript", "node_modules", ".bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	backend := filepath.Join(filepath.Dir(bin), "ballast", "index.js")
+	if err := os.MkdirAll(filepath.Dir(backend), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(backend, []byte("module.exports = {};\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../ballast/index.js", filepath.Join(bin, "ballast-typescript")); err != nil {
+		t.Fatal(err)
+	}
+	if err := preflightMCPWrites(project); err != nil {
+		t.Fatalf("normal package launcher rejected: %v", err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(project, ".gitignore")); err != nil {
+		t.Fatal(err)
+	}
+	if err := preflightMCPWrites(project); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf(".gitignore redirect accepted: %v", err)
+	}
+	if err := ensureGitignoreEntry(project, ".ballast/"); err == nil {
+		t.Fatal("direct gitignore writer followed a symlink")
+	}
+	if got, err := os.ReadFile(outside); err != nil || string(got) != "mine\n" {
+		t.Fatal("outside file changed")
+	}
+	if err := os.Remove(filepath.Join(project, ".gitignore")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(filepath.Join(project, ".ballast", "bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outside, filepath.Join(project, ".ballast", "bin", "ballast-go")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := callBallastMCP("ballast_apply", mcpToolArgs{Root: project, Action: "install", Targets: []string{"codex"}, Confirm: true}); err == nil || !strings.Contains(err.Error(), "symlink") {
-		t.Fatalf("nested tool symlink write accepted: %v", err)
+	if err := preflightMCPWrites(project); err == nil || !strings.Contains(err.Error(), "external backend symlink") {
+		t.Fatalf("external backend executable link accepted: %v", err)
 	}
 }
 
@@ -447,9 +581,20 @@ func TestMCPPlanInstallConfigureAndUpgradeContracts(t *testing.T) {
 }
 
 func TestMCPAuditRedactsProviderPaths(t *testing.T) {
-	report := "claude reference: missing (/private/claude/CLAUDE.md)\ncodex reference: configured (/private/codex/AGENTS.md)\nproject security: partial\n"
+	report := "claude reference: missing (/private/claude/CLAUDE.md)\ncodex reference: configured (version dev) (/private/codex/AGENTS.md)\ncodex discoverability: unknown (AGENTS.override.md takes precedence: /private/codex/AGENTS.override.md)\nproject security: partial\n"
 	redacted := redactMCPAuditPaths(report)
-	if strings.Contains(redacted, "/private/") || !strings.Contains(redacted, "claude reference: missing") || !strings.Contains(redacted, "project security: partial") {
+	if strings.Contains(redacted, "/private/") || !strings.Contains(redacted, "claude reference: missing") || !strings.Contains(redacted, "codex reference: configured (version dev)") || !strings.Contains(redacted, "codex discoverability: unknown") || !strings.Contains(redacted, "project security: partial") {
 		t.Fatalf("unexpected redaction: %q", redacted)
+	}
+}
+
+func TestBoundedMCPOutputKeepsOnlyPrefix(t *testing.T) {
+	output := boundedMCPOutput{limit: 32 * 1024}
+	data := bytes.Repeat([]byte("x"), 100*1024)
+	if n, err := output.Write(data); err != nil || n != len(data) {
+		t.Fatalf("write: %d %v", n, err)
+	}
+	if output.Len() != output.limit || !output.truncated {
+		t.Fatalf("unbounded output: %d bytes", output.Len())
 	}
 }

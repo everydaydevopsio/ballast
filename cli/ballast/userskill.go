@@ -39,6 +39,9 @@ func userSkillBaseDir(target string) (string, error) {
 		envVar, dir = "CODEX_HOME", ".codex"
 	}
 	if override := strings.TrimSpace(os.Getenv(envVar)); override != "" {
+		if !filepath.IsAbs(override) {
+			return "", fmt.Errorf("%s must be an absolute path", envVar)
+		}
 		return override, nil
 	}
 	home, err := os.UserHomeDir()

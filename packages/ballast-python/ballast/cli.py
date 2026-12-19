@@ -1913,6 +1913,8 @@ def ensure_gitignore_entry(root: Path, entry: str) -> None:
     if not normalized:
         return
     gitignore = root / ".gitignore"
+    if gitignore.is_symlink() or (gitignore.exists() and not gitignore.is_file()):
+        raise ValueError(f".gitignore is not a regular file: {gitignore}")
     if not gitignore.exists():
         gitignore.write_text(f"{normalized}\n", encoding="utf-8")
         return

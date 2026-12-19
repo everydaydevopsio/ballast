@@ -1636,6 +1636,18 @@ class PatchInstallTests(unittest.TestCase):
                 (root / ".cursor" / "rules" / "python-linting.mdc").exists()
             )
 
+    def test_gitignore_symlink_does_not_modify_external_file(self) -> None:
+        if os.name == "nt":
+            self.skipTest("symlink creation needs elevated Windows privileges")
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside_dir:
+            root = Path(tmp)
+            outside = Path(outside_dir) / "outside"
+            outside.write_text("mine\n", encoding="utf-8")
+            (root / ".gitignore").symlink_to(outside)
+            with self.assertRaises(ValueError):
+                cli.ensure_gitignore_entry(root, ".ballast/")
+            self.assertEqual(outside.read_text(encoding="utf-8"), "mine\n")
+
     def test_install_supports_publishing_agent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

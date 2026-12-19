@@ -2243,6 +2243,13 @@ func ensureGitignoreEntry(root string, entry string) error {
 		return nil
 	}
 	gitignorePath := filepath.Join(root, ".gitignore")
+	if info, err := os.Lstat(gitignorePath); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf(".gitignore is not a regular file: %s", gitignorePath)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	if !fileExists(gitignorePath) {
 		return os.WriteFile(gitignorePath, []byte(normalized+"\n"), 0o644)
 	}

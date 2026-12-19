@@ -27,6 +27,7 @@ func runSetup(args []string) int {
 		fmt.Println(err)
 		return 1
 	}
+	launcher, launcherErr := stableMCPLauncher(executable)
 	failures, found := 0, 0
 	for _, target := range requested {
 		cli, err := exec.LookPath(target)
@@ -42,7 +43,7 @@ func runSetup(args []string) int {
 		}
 		fmt.Printf("%s: detected (%s)\n", target, cli)
 		if status {
-			printSetupStatus(target, cli, executable)
+			printSetupStatus(target, cli, launcher, launcherErr)
 			continue
 		}
 		if code := runUserRulesForTargets([]string{"install"}, []string{target}); code != 0 {
@@ -58,7 +59,12 @@ func runSetup(args []string) int {
 			fmt.Printf("%s: MCP skipped (--no-mcp)\n", target)
 			continue
 		}
-		if state, err := ensureSetupMCP(target, cli, executable); err != nil {
+		if launcherErr != nil {
+			fmt.Printf("%s: MCP unavailable: %v\n", target, launcherErr)
+			failures++
+			continue
+		}
+		if state, err := ensureSetupMCP(target, cli, launcher); err != nil {
 			fmt.Printf("%s: MCP %s: %v\n", target, state, err)
 			failures++
 		} else {
@@ -76,6 +82,32 @@ func runSetup(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// Register the stable command users invoke, rather than os.Executable's
+// versioned package path. Require it to resolve to this same binary so a
+// different or stale Ballast on PATH cannot be silently registered.
+func stableMCPLauncher(executable string) (string, error) {
+	launcher, err := exec.LookPath("ballast")
+	if err != nil {
+		return "", errors.New("put the running ballast executable on PATH before MCP setup, or use --no-mcp")
+	}
+	launcher, err = filepath.Abs(launcher)
+	if err != nil {
+		return "", err
+	}
+	launcherInfo, err := os.Stat(launcher)
+	if err != nil {
+		return "", err
+	}
+	executableInfo, err := os.Stat(executable)
+	if err != nil {
+		return "", err
+	}
+	if !os.SameFile(launcherInfo, executableInfo) {
+		return "", fmt.Errorf("ballast on PATH (%s) is not the running executable; resolve the installation before MCP setup", launcher)
+	}
+	return launcher, nil
 }
 
 func parseSetupArgs(args []string) (status, noMCP bool, targets []string, err error) {
@@ -122,7 +154,7 @@ func validateSetupHome(target string) error {
 	return nil
 }
 
-func printSetupStatus(target, cli, executable string) {
+func printSetupStatus(target, cli, executable string, launcherErr error) {
 	path, err := rulesProviderPath(target)
 	if err != nil {
 		fmt.Printf("%s: SDLC rules unknown (%v)\n", target, err)
@@ -150,6 +182,10 @@ func printSetupStatus(target, cli, executable string) {
 		} else {
 			fmt.Printf("%s: management skill inaccessible (%v)\n", target, readErr)
 		}
+	}
+	if launcherErr != nil {
+		fmt.Printf("%s: MCP unknown (%v)\n", target, launcherErr)
+		return
 	}
 	state, err := setupMCPState(target, cli, executable)
 	if err != nil {
