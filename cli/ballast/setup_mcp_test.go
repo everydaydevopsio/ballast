@@ -66,6 +66,62 @@ func TestSetupInstallsTwoAgentsWithoutTouchingCustomInstructions(t *testing.T) {
 	}
 }
 
+func TestSetupRegistersBothProvidersAndRetriesIdempotently(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake provider executables use POSIX shell")
+	}
+	_, claude, codex := rulesTestHomes(t)
+	bin := t.TempDir()
+	claudeCLI := `#!/bin/sh
+if [ "$1" = mcp ] && [ "$2" = add ]; then
+  mkdir -p "$CLAUDE_CONFIG_DIR"
+  printf '{"mcpServers":{"ballast":{"type":"stdio","command":"%s","args":["mcp","serve"]}}}' "$BALLAST_TEST_EXEC" > "$CLAUDE_CONFIG_DIR/.claude.json"
+  exit 0
+fi
+exit 1
+`
+	codexCLI := `#!/bin/sh
+if [ "$1" = mcp ] && [ "$2" = list ]; then
+  if [ -f "$BALLAST_CODEX_MCP_STATE" ]; then cat "$BALLAST_CODEX_MCP_STATE"; else printf '[]'; fi
+  exit 0
+fi
+if [ "$1" = mcp ] && [ "$2" = add ]; then
+  printf '[{"name":"ballast","transport":{"type":"stdio","command":"%s","args":["mcp","serve"]}}]' "$BALLAST_TEST_EXEC" > "$BALLAST_CODEX_MCP_STATE"
+  exit 0
+fi
+exit 1
+`
+	for name, script := range map[string]string{"claude": claudeCLI, "codex": codexCLI} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BALLAST_TEST_EXEC", executable)
+	t.Setenv("BALLAST_CODEX_MCP_STATE", filepath.Join(codex, "mcp-state.json"))
+	if err := os.MkdirAll(codex, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if code := run([]string{"setup"}); code != 0 {
+			t.Fatalf("setup %d: %d", i, code)
+		}
+	}
+	if state, err := setupMCPState("claude", filepath.Join(bin, "claude"), executable); err != nil || state != "configured" {
+		t.Fatalf("claude state: %s %v", state, err)
+	}
+	if state, err := setupMCPState("codex", filepath.Join(bin, "codex"), executable); err != nil || state != "configured" {
+		t.Fatalf("codex state: %s %v", state, err)
+	}
+	if _, err := os.Stat(filepath.Join(claude, "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSetupPreservesConflictingClaudeMCPEntry(t *testing.T) {
 	_, claude, _ := rulesTestHomes(t)
 	if err := os.MkdirAll(claude, 0o755); err != nil {
@@ -187,6 +243,41 @@ func TestMCPStdioDiscoveryAndGenericProjectInspection(t *testing.T) {
 	}
 }
 
+func TestMCPStdioRejectsInvalidAndPrematureCalls(t *testing.T) {
+	project := t.TempDir()
+	if err := os.Mkdir(filepath.Join(project, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var input, output bytes.Buffer
+	input.WriteString("not-json\n")
+	for _, request := range []map[string]any{
+		{"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+		{"jsonrpc": "2.0", "id": 2, "method": "initialize"},
+		{"jsonrpc": "2.0", "id": 3, "method": "ping"},
+		{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": map[string]any{"name": "ballast_inspect", "arguments": map[string]any{"root": 9}}},
+		{"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": map[string]any{"name": "unknown", "arguments": map[string]any{"root": project}}},
+		{"jsonrpc": "2.0", "id": 6, "method": "unknown"},
+	} {
+		data, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input.Write(append(data, '\n'))
+	}
+	if err := serveMCP(&input, &output); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+	if len(lines) != 7 {
+		t.Fatalf("expected seven protocol responses: %s", output.String())
+	}
+	for i, fragment := range []string{"-32700", "initialize first", "protocolVersion", `"result":{}`, "invalid tool arguments", "unknown Ballast tool", "method not found"} {
+		if !strings.Contains(lines[i], fragment) {
+			t.Fatalf("response %d missing %q: %s", i, fragment, lines[i])
+		}
+	}
+}
+
 func TestMCPMutationRequiresConfirmationAndRejectsTraversal(t *testing.T) {
 	project := t.TempDir()
 	if err := os.Mkdir(filepath.Join(project, ".git"), 0o755); err != nil {
@@ -223,6 +314,47 @@ func TestMCPMutationRequiresConfirmationAndRejectsTraversal(t *testing.T) {
 	}
 	if _, err := callBallastMCP("ballast_apply", mcpToolArgs{Root: project, Action: "install", Targets: []string{"codex"}, Confirm: true}); err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Fatalf("nested tool symlink write accepted: %v", err)
+	}
+}
+
+func TestMCPStatusPlanAndInvalidConfigurationRemainReadOnly(t *testing.T) {
+	project := t.TempDir()
+	if err := os.Mkdir(filepath.Join(project, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	status, err := callBallastMCP("ballast_status", mcpToolArgs{Root: project})
+	if err != nil || !strings.Contains(status, `"managed":false`) || strings.Contains(status, "profiles") {
+		t.Fatalf("generic status: %v %s", err, status)
+	}
+	plan, err := callBallastMCP("ballast_plan", mcpToolArgs{Root: project})
+	if err != nil || !strings.Contains(plan, `"suggestedAction":"install"`) || !strings.Contains(plan, "ballast-audit") {
+		t.Fatalf("generic plan: %v %s", err, plan)
+	}
+	if _, err := callBallastMCP("ballast_apply", mcpToolArgs{Root: project, Action: "install", Confirm: true}); err == nil || !strings.Contains(err.Error(), "select at least one") {
+		t.Fatalf("empty targets accepted: %v", err)
+	}
+	if _, err := callBallastMCP("ballast_apply", mcpToolArgs{Root: project, Action: "install", Confirm: true, Targets: []string{"codex"}, TaskSystem: "made-up"}); err == nil || !strings.Contains(err.Error(), "task system") {
+		t.Fatalf("unknown tracker accepted: %v", err)
+	}
+	if _, err := callBallastMCP("ballast_apply", mcpToolArgs{Root: project, Action: "install", Confirm: true, Targets: []string{"codex"}, Deployment: "made-up"}); err == nil || !strings.Contains(err.Error(), "deployment") {
+		t.Fatalf("unknown deployment accepted: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(project, ".rulesrc.json"), []byte(`{"ballastVersion":"5.24.0","targets":["codex"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	status, err = callBallastMCP("ballast_status", mcpToolArgs{Root: project})
+	if err != nil || !strings.Contains(status, `"projectVersion":"5.24.0"`) {
+		t.Fatalf("configured status: %v %s", err, status)
+	}
+	plan, err = callBallastMCP("ballast_plan", mcpToolArgs{Root: project})
+	if err != nil || !strings.Contains(plan, `"suggestedAction":"upgrade"`) {
+		t.Fatalf("configured plan: %v %s", err, plan)
+	}
+	if _, err := callBallastMCP("ballast_apply", mcpToolArgs{Root: project, Action: "install", Confirm: true, Targets: []string{"codex"}}); err == nil || !strings.Contains(err.Error(), "already has") {
+		t.Fatalf("duplicate install accepted: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(project, "AGENTS.md")); !os.IsNotExist(err) {
+		t.Fatal("read-only calls or rejected writes changed the project")
 	}
 }
 
