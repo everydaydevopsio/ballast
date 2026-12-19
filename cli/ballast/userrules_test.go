@@ -123,6 +123,8 @@ func TestUserRulesMigratesLegacyDotfilesLink(t *testing.T) {
 func TestUserRulesDefaultHomesAndWindowsImport(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
@@ -144,6 +146,94 @@ func TestUserRulesDefaultHomesAndWindowsImport(t *testing.T) {
 	}
 	if got := claudeImportPath(`C:\Users\Mark Allen\rules.md`, true); got != `C:/Users/Mark\ Allen/rules.md` {
 		t.Fatalf("Windows Claude import: %q", got)
+	}
+}
+
+func TestUserRulesRemovePreservesBundleUsedByOtherProviderHomes(t *testing.T) {
+	data, claudeA, codexA := rulesTestHomes(t)
+	if code := run([]string{"user-rules", "install"}); code != 0 {
+		t.Fatal(code)
+	}
+	core := filepath.Join(data, "ballast", "sdlc", "AGENTS.md")
+	claudeB := filepath.Join(t.TempDir(), "other claude")
+	codexB := filepath.Join(t.TempDir(), "other codex")
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeB)
+	t.Setenv("CODEX_HOME", codexB)
+	if code := run([]string{"user-rules", "install"}); code != 0 {
+		t.Fatal(code)
+	}
+	if code := run([]string{"user-rules", "remove"}); code != 0 {
+		t.Fatal(code)
+	}
+	if _, err := os.Stat(core); err != nil {
+		t.Fatalf("bundle still referenced by first homes: %v", err)
+	}
+	for _, path := range []string{filepath.Join(claudeA, "CLAUDE.md"), filepath.Join(codexA, "AGENTS.md")} {
+		body, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(body), rulesBegin) {
+			t.Fatalf("first home reference lost: %s %v", path, err)
+		}
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeA)
+	t.Setenv("CODEX_HOME", codexA)
+	if code := run([]string{"user-rules", "remove"}); code != 0 {
+		t.Fatal(code)
+	}
+	if _, err := os.Stat(core); !os.IsNotExist(err) {
+		t.Fatalf("bundle remains after last reference removed: %v", err)
+	}
+}
+
+func TestUserRulesRemoveKeepsUnregisteredLegacyBundle(t *testing.T) {
+	data, _, _ := rulesTestHomes(t)
+	if code := run([]string{"user-rules", "install"}); code != 0 {
+		t.Fatal(code)
+	}
+	dir := filepath.Join(data, "ballast", "sdlc")
+	if err := os.Remove(filepath.Join(dir, rulesReferencesName)); err != nil {
+		t.Fatal(err)
+	}
+	if code := run([]string{"user-rules", "remove"}); code != 0 {
+		t.Fatal(code)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "AGENTS.md")); err != nil {
+		t.Fatalf("unregistered bundle was deleted: %v", err)
+	}
+}
+
+func TestUserRulesRemoveKeepsSeparateUserInstructions(t *testing.T) {
+	_, claude, codex := rulesTestHomes(t)
+	for _, path := range []string{filepath.Join(claude, "CLAUDE.md"), filepath.Join(codex, "AGENTS.md")} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("First instruction"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := run([]string{"user-rules", "install"}); code != 0 {
+		t.Fatal(code)
+	}
+	for _, path := range []string{filepath.Join(claude, "CLAUDE.md"), filepath.Join(codex, "AGENTS.md")} {
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := file.WriteString("Second instruction\n"); err != nil {
+			t.Fatal(err)
+		}
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := run([]string{"user-rules", "remove"}); code != 0 {
+		t.Fatal(code)
+	}
+	for _, path := range []string{filepath.Join(claude, "CLAUDE.md"), filepath.Join(codex, "AGENTS.md")} {
+		body, err := os.ReadFile(path)
+		if err != nil || string(body) != "First instruction\nSecond instruction\n" {
+			t.Fatalf("user instructions joined: %s %q %v", path, body, err)
+		}
 	}
 }
 

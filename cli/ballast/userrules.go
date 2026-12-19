@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -19,6 +20,12 @@ var userRulesFiles embed.FS
 const rulesBegin = "<!-- ballast:user-rules begin"
 const rulesEnd = "<!-- ballast:user-rules end -->"
 const rulesFileMarker = "<!-- ballast:user-rules-file version="
+const rulesReferencesName = ".references.json"
+
+type rulesReferences struct {
+	Paths         []string `json:"paths"`
+	LegacyUnknown bool     `json:"legacyUnknown,omitempty"`
+}
 
 func managedRulesFile(data []byte) bool {
 	parts := strings.SplitN(string(data), "\n", 2)
@@ -143,7 +150,13 @@ func replaceRulesBlock(content, block string) (string, error) {
 		if block == "" {
 			before, after := content[:start], content[end:]
 			if strings.HasSuffix(before, "\n") && strings.HasPrefix(after, "\n") {
-				return before[:len(before)-1] + after[1:], nil
+				if strings.TrimSpace(after) == "" {
+					return before[:len(before)-1] + after[1:], nil
+				}
+				return before + after[1:], nil
+			}
+			if before != "" && after != "" && !strings.HasSuffix(before, "\n") && !strings.HasPrefix(after, "\n") {
+				return before + "\n" + after, nil
 			}
 			return before + after, nil
 		}
@@ -184,6 +197,93 @@ func rulesProviderPath(target string) (string, error) {
 		name = "CLAUDE.md"
 	}
 	return filepath.Join(base, name), nil
+}
+
+func readRulesReferences(dir string) (rulesReferences, bool, error) {
+	path := filepath.Join(dir, rulesReferencesName)
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return rulesReferences{}, false, nil
+	}
+	if err != nil {
+		return rulesReferences{}, false, err
+	}
+	if !info.Mode().IsRegular() {
+		return rulesReferences{}, false, fmt.Errorf("reference registry is not a regular file: %s", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return rulesReferences{}, false, err
+	}
+	if !managedRulesFile(data) {
+		return rulesReferences{}, false, fmt.Errorf("reference registry is edited or unmanaged: %s", path)
+	}
+	var refs rulesReferences
+	if err := json.Unmarshal(data[strings.IndexByte(string(data), '\n')+1:], &refs); err != nil {
+		return rulesReferences{}, false, err
+	}
+	return refs, true, nil
+}
+
+func writeRulesReferences(dir string, refs rulesReferences) error {
+	data, err := json.Marshal(refs)
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	content := fmt.Sprintf("%s%s checksum=%x -->\n%s", rulesFileMarker, normalizeVersion(resolveVersion()), sha256.Sum256(data), data)
+	return writeFileAtomic(filepath.Join(dir, rulesReferencesName), []byte(content), 0o600)
+}
+
+func registerRulesReferences(dir string, bundleExisted bool) error {
+	refs, exists, err := readRulesReferences(dir)
+	if err != nil {
+		return err
+	}
+	if !exists && bundleExisted {
+		refs.LegacyUnknown = true
+	}
+	for _, target := range userSkillTargets {
+		path, err := rulesProviderPath(target)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(refs.Paths, path) {
+			refs.Paths = append(refs.Paths, path)
+		}
+	}
+	slices.Sort(refs.Paths)
+	return writeRulesReferences(dir, refs)
+}
+
+func bundleHasOtherReferences(dir string) (bool, error) {
+	refs, exists, err := readRulesReferences(dir)
+	if err != nil {
+		return true, err
+	}
+	if !exists || refs.LegacyUnknown {
+		return true, nil
+	}
+	for _, path := range refs.Paths {
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return true, err
+		}
+		if !info.Mode().IsRegular() {
+			return true, nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return true, err
+		}
+		if strings.Contains(string(data), rulesBegin) || strings.Contains(string(data), rulesEnd) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func preflightRulesProviders() error {
@@ -246,7 +346,20 @@ func runUserRules(args []string) int {
 			fmt.Println(err)
 			return 1
 		}
+		if _, _, err := readRulesReferences(dir); err != nil {
+			fmt.Println(err)
+			return 1
+		}
+		_, statErr := os.Stat(core)
+		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+			fmt.Println(statErr)
+			return 1
+		}
 		if err := installRulesFiles(dir); err != nil {
+			fmt.Println(err)
+			return 1
+		}
+		if err := registerRulesReferences(dir, statErr == nil); err != nil {
 			fmt.Println(err)
 			return 1
 		}
@@ -337,10 +450,24 @@ func runUserRules(args []string) int {
 		return 1
 	}
 	if action == "remove" {
+		otherReferences, err := bundleHasOtherReferences(dir)
+		if err != nil {
+			fmt.Println(err)
+			return 1
+		}
+		if otherReferences {
+			fmt.Println("Shared user rules bundle retained because another or unverified provider reference may still use it.")
+			return 0
+		}
 		if err := removeRulesFiles(dir); err != nil {
 			fmt.Println(err)
 			return 1
 		}
+		if err := os.Remove(filepath.Join(dir, rulesReferencesName)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			fmt.Println(err)
+			return 1
+		}
+		_ = os.Remove(dir)
 	}
 	if action == "install" {
 		fmt.Println("Start a new Claude Code or Codex session to load the rules.")
