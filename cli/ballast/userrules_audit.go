@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -94,7 +95,7 @@ func auditUserRules(dir string) int {
 	configData, err := os.ReadFile(configPath)
 	if errors.Is(err, os.ErrNotExist) {
 		fmt.Println("project: generic (no Ballast project config)")
-		auditProjectSecurity(cwd, false)
+		auditProjectSecurity(cwd, false, nil)
 		return 0
 	}
 	if err != nil {
@@ -107,29 +108,97 @@ func auditUserRules(dir string) int {
 		return 0
 	}
 	fmt.Println("project: Ballast configured (.rulesrc.json)")
-	for _, target := range []struct{ name, file string }{{"codex", "AGENTS.md"}, {"claude", "CLAUDE.md"}} {
-		path := filepath.Join(cwd, target.file)
-		if _, err := os.ReadFile(path); errors.Is(err, os.ErrNotExist) {
-			fmt.Printf("project %s guidance: missing (%s)\n", target.name, target.file)
-		} else if err != nil {
-			fmt.Printf("project %s guidance: inaccessible (%v)\n", target.name, err)
-		} else {
-			fmt.Printf("project %s guidance: configured (%s)\n", target.name, target.file)
+	targetValues, ok := config["targets"].([]any)
+	if !ok {
+		fmt.Println("project targets: unknown (missing or invalid targets configuration)")
+		auditProjectSecurity(cwd, true, nil)
+		return 0
+	}
+	var targets []string
+	for _, value := range targetValues {
+		target, valid := value.(string)
+		if !valid || !slices.Contains(supportedTargets, target) {
+			fmt.Println("project targets: unknown (unsupported target in configuration)")
+			auditProjectSecurity(cwd, true, nil)
+			return 0
+		}
+		if !slices.Contains(targets, target) {
+			targets = append(targets, target)
 		}
 	}
-	auditProjectSecurity(cwd, true)
+	for _, target := range targets {
+		path := targetRulesRoot(cwd, target)
+		if target == "claude" || target == "codex" || target == "gemini" {
+			path = supportFilePath(cwd, target)
+		}
+		state := "configured"
+		info, err := os.Stat(path)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			state = "missing"
+		case err != nil:
+			state = "inaccessible"
+		case target == "cursor" || target == "opencode":
+			if !info.IsDir() {
+				state = "inaccessible"
+			} else if found, walkErr := hasProjectRule(path, target); walkErr != nil {
+				state = "inaccessible"
+			} else if !found {
+				state = "missing"
+			}
+		case !info.Mode().IsRegular():
+			state = "inaccessible"
+		}
+		rel, _ := filepath.Rel(cwd, path)
+		fmt.Printf("project %s guidance: %s (%s)\n", target, state, rel)
+	}
+	auditProjectSecurity(cwd, true, targets)
 	return 0
 }
 
-func auditProjectSecurity(cwd string, ballastConfigured bool) {
-	paths := []string{"SECURITY.md", ".github/SECURITY.md", "docs/security.md", "AGENTS.md", "CLAUDE.md"}
+func hasProjectRule(root, target string) (bool, error) {
+	found := false
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if found {
+			return filepath.SkipAll
+		}
+		if entry.IsDir() {
+			if target == "opencode" && filepath.Base(path) == "skills" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(path, targetRuleExtension(target)) {
+			found = true
+		}
+		return nil
+	})
+	return found, err
+}
+
+func auditProjectSecurity(cwd string, ballastConfigured bool, targets []string) {
+	paths := []string{"SECURITY.md", ".github/SECURITY.md", "docs/security.md"}
+	if !ballastConfigured {
+		paths = append(paths, "AGENTS.md", "CLAUDE.md", "GEMINI.md")
+	}
 	if ballastConfigured {
-		for _, root := range []string{".codex/rules", ".claude/rules"} {
+		for _, target := range targets {
+			if target == "claude" || target == "codex" || target == "gemini" {
+				rel, _ := filepath.Rel(cwd, supportFilePath(cwd, target))
+				paths = append(paths, rel)
+			}
+			root, _ := filepath.Rel(cwd, targetRulesRoot(cwd, target))
 			_ = filepath.WalkDir(filepath.Join(cwd, root), func(path string, entry os.DirEntry, err error) error {
 				if err != nil {
 					return nil
 				}
-				if !entry.IsDir() && strings.HasSuffix(path, ".md") && len(paths) < 200 {
+				if entry != nil && entry.IsDir() && target == "opencode" && filepath.Base(path) == "skills" {
+					return filepath.SkipDir
+				}
+				if entry != nil && !entry.IsDir() && strings.HasSuffix(path, targetRuleExtension(target)) && len(paths) < 200 {
 					rel, err := filepath.Rel(cwd, path)
 					if err == nil {
 						paths = append(paths, rel)

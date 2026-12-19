@@ -1,10 +1,10 @@
-<!-- ballast:rule id="typescript/tasks/todo" version="5.24.0" checksum="6de7f6e909fa2a072f4f804df54324f81e92bceb49ea26de68f101ddeaa00910" -->
+<!-- ballast:rule id="typescript/tasks/todo" version="5.24.0" checksum="777748a0d7f9ee1cc8204ddaa92f1ea708e5667cfad369e0b61d8a9770871c25" -->
 # Branch-Local TODO Tracking
 
 Manage `tasks/todo.md` during branch work. Consolidate unchecked items into the task system during the PR, then delete the file before merge.
 
 ---
-Keep `tasks/todo.md` aligned with the structured execution template, and consolidate outstanding work into the configured task system during the PR, then delete the file before merge.
+Keep `tasks/todo.md` aligned with the structured execution template, and consolidate outstanding work into the configured task system or a user-approved durable artifact during the PR, then delete the file before merge.
 
 ## What `tasks/todo.md` Is For
 
@@ -14,7 +14,7 @@ Keep `tasks/todo.md` aligned with the structured execution template, and consoli
 - Test strategy, failure-path coverage, rollback strategy, and completion evidence.
 - Small discovered follow-ups that are expected to be resolved in the current branch.
 
-`tasks/todo.md` is not durable external issue tracking. Work that must survive beyond the current branch belongs in the configured task system, with the issue link recorded in `tasks/todo.md`.
+`tasks/todo.md` is not durable external issue tracking. Work that must survive beyond the current branch belongs in the configured task system, with the issue link recorded in `tasks/todo.md`. If no tracker is configured, agree on a durable project artifact before deleting the branch file.
 
 ## Lightweight Use
 
@@ -143,7 +143,7 @@ Proceed with: A (recommended), B, C, or alternate direction?
 `tasks/todo.md` lives for one branch. Consolidate it during the PR, once review fixes have landed and before the final review request, so the reviewed commit is the one that merges:
 
 1. Check it for unchecked execution items, unresolved acceptance criteria, missing test evidence, and unfinished outcome notes.
-2. Triage each remaining item: resolve it now; promote it to the configured task system and list the issue link in the PR description; or remove it only if it is no longer relevant.
+2. Triage each remaining item: resolve it now; promote it to the configured task system and list the issue link in the PR description; or remove it only if it is no longer relevant. If `taskSystem` is `none`, record still-relevant follow-up in a user-approved durable project artifact and name it in the PR description. If there is no approved destination, retain `tasks/todo.md` and ask where the follow-up belongs before cleanup or merge.
 3. Carry the outcome evidence that matters into the PR description.
 4. Delete `tasks/todo.md` so it never reaches the default branch, then get the final review on that commit.
 
@@ -152,6 +152,6 @@ Do not merge while any item is untriaged.
 ## Important Notes
 
 - `tasks/todo.md` is intentionally lowercase.
-- `tasks/todo.md` does not merge into the default branch; the PR description and linked issues are the durable record.
+- `tasks/todo.md` does not merge into the default branch; the PR description and linked issues or approved project artifact are the durable record.
 - Items promoted to tracked issues must have their issue URLs in the PR description before the PR is merged.
 - Keep entries short and actionable; move durable design history to the governing PRD, ADR, or issue.

@@ -173,9 +173,9 @@ If checks fail, inspect the failing logs, fix the root cause, run relevant valid
 
 Consolidate `tasks/todo.md`, when the branch has one, once review findings are fixed and **before** the final review request, so the reviewed commit is the one that merges:
 
-1. Resolve, promote to the configured task system, or remove every unchecked item, as the `tasks/todo.md` rule describes.
-2. Add each promoted item's issue link to the PR description.
-3. Copy the outcome and validation evidence the file holds (completed acceptance criteria, commands run and their results, rollback notes) into the PR description. The PR description and linked issues are the durable record once the file is gone.
+1. Resolve, promote to the configured task system, or remove every unchecked item, as the `tasks/todo.md` rule describes. With `taskSystem: none`, record still-relevant follow-up in a user-approved durable project artifact; if none is approved, retain the branch file and ask where it belongs before cleanup or merge.
+2. Add each promoted item's issue link or approved artifact location to the PR description.
+3. Copy the outcome and validation evidence the file holds (completed acceptance criteria, commands run and their results, rollback notes) into the PR description. The PR description and linked issues or approved project artifact are the durable record once the file is gone.
 4. Delete `tasks/todo.md` in a commit, push, and confirm CI passes on that commit.
 5. Request review on the resulting HEAD. Consolidation commits count as a review cycle: if resolving items or deleting the file landed after the latest settled review, that review does not cover HEAD.
 

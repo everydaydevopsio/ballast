@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -365,6 +366,66 @@ func TestUserRulesAuditGenericAndProjectGaps(t *testing.T) {
 	_ = data
 	_ = claude
 	_ = codex
+}
+
+func TestUserRulesAuditUsesConfiguredProjectTargets(t *testing.T) {
+	_, _, _ = rulesTestHomes(t)
+	project := t.TempDir()
+	t.Chdir(project)
+	policy := "Risk assessment and threat model; trust boundary and input validation; authentication and authorization; least privilege and secret handling; dependency scan and provenance; security tests and review; deployment rollback; vulnerability monitoring; telemetry redaction.\n"
+	for _, tc := range []struct {
+		target, path, absent string
+	}{
+		{"claude", "CLAUDE.md", "codex"},
+		{"codex", "AGENTS.md", "claude"},
+		{"gemini", "GEMINI.md", "codex"},
+		{"cursor", ".cursor/rules/security.mdc", "claude"},
+		{"opencode", ".opencode/common/security.md", "codex"},
+	} {
+		if err := os.WriteFile(".rulesrc.json", []byte(fmt.Sprintf(`{"targets":[%q]}`, tc.target)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(tc.path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(tc.path, []byte(policy), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		output := captureStdout(t, func() { run([]string{"user-rules", "audit"}) })
+		if !strings.Contains(output, "project "+tc.target+" guidance: configured") || strings.Contains(output, "project "+tc.absent+" guidance: missing") || !strings.Contains(output, "project security mapping: documented (9/9 topics") {
+			t.Fatalf("single target %s: %s", tc.target, output)
+		}
+		if err := os.Remove(tc.path); err != nil {
+			t.Fatal(err)
+		}
+		output = captureStdout(t, func() { run([]string{"user-rules", "audit"}) })
+		if !strings.Contains(output, "project "+tc.target+" guidance: missing") || strings.Contains(output, "project "+tc.absent+" guidance: missing") {
+			t.Fatalf("missing target %s: %s", tc.target, output)
+		}
+	}
+	if err := os.WriteFile(".rulesrc.json", []byte(`{"targets":"claude"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	output := captureStdout(t, func() { run([]string{"user-rules", "audit"}) })
+	if !strings.Contains(output, "project targets: unknown") || strings.Contains(output, "project codex guidance: missing") {
+		t.Fatal(output)
+	}
+}
+
+func TestUserRulesAuditIgnoresUnconfiguredTargetRules(t *testing.T) {
+	_, _, _ = rulesTestHomes(t)
+	project := t.TempDir()
+	t.Chdir(project)
+	if err := os.WriteFile(".rulesrc.json", []byte(`{"targets":["cursor"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("AGENTS.md", []byte("Threat model, input validation, authentication, authorization, least privilege, secrets, provenance, security tests, rollback, vulnerability monitoring, telemetry redaction.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	output := captureStdout(t, func() { run([]string{"user-rules", "audit"}) })
+	if !strings.Contains(output, "project cursor guidance: missing") || !strings.Contains(output, "project security mapping: missing") || strings.Contains(output, "project codex guidance: missing") {
+		t.Fatal(output)
+	}
 }
 
 func TestUserRulesAuditDriftDuplicateAndStale(t *testing.T) {
