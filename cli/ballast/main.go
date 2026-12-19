@@ -1835,7 +1835,7 @@ func isDiscoveryExcluded(root string, currentPath string, discovery *discoveryCo
 // shelling out to git.
 func gitSubmodulePaths(root string) map[string]bool {
 	paths := map[string]bool{}
-	content, err := os.ReadFile(filepath.Join(root, ".gitmodules"))
+	content, err := readProjectFile(filepath.Join(root, ".gitmodules"), 1024*1024)
 	if err != nil {
 		return paths
 	}
@@ -2492,7 +2492,7 @@ func execTool(binary string, args []string, dir string, env map[string]string) (
 
 func loadDoctorConfig(root string) (*monorepoConfig, error) {
 	path := filepath.Join(root, ".rulesrc.json")
-	data, err := os.ReadFile(path)
+	data, err := readProjectFile(path, 1024*1024)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -3900,7 +3900,7 @@ func isFlutterDartProfileDir(dir string) bool {
 	if !fileExists(pubspec) {
 		return false
 	}
-	content, err := os.ReadFile(pubspec)
+	content, err := readProjectFile(pubspec, 1024*1024)
 	if err != nil {
 		return false
 	}
