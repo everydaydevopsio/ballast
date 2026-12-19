@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -3780,9 +3781,18 @@ func detectRepoProfilesWithConfig(root string, config *monorepoConfig) ([]repoPr
 	return profiles, err
 }
 
+func detectRepoProfilesWithConfigContext(ctx context.Context, root string, config *monorepoConfig, maxEntries int) ([]repoProfile, error) {
+	profiles, _, err := detectRepoProfilesReportingSkipsContext(ctx, root, config, maxEntries)
+	return profiles, err
+}
+
 // detectRepoProfilesReportingSkips also returns the Git submodules the scan
 // passed over, which doctor surfaces so an ignored marker is explainable.
 func detectRepoProfilesReportingSkips(root string, config *monorepoConfig) ([]repoProfile, []string, error) {
+	return detectRepoProfilesReportingSkipsContext(context.Background(), root, config, 0)
+}
+
+func detectRepoProfilesReportingSkipsContext(ctx context.Context, root string, config *monorepoConfig, maxEntries int) ([]repoProfile, []string, error) {
 	pathsByLanguage := map[language][]string{
 		langTypeScript: {},
 		langPython:     {},
@@ -3797,7 +3807,15 @@ func detectRepoProfilesReportingSkips(root string, config *monorepoConfig) ([]re
 	submodulePaths := gitSubmodulePaths(root)
 	skippedSubmodules := []string{}
 
+	visited := 0
 	if err := walkDirFunc(root, func(path string, d fs.DirEntry, err error) error {
+		if cancelErr := ctx.Err(); cancelErr != nil {
+			return cancelErr
+		}
+		visited++
+		if maxEntries > 0 && visited > maxEntries {
+			return fmt.Errorf("repository scan exceeds %d entries; inspect a narrower project root", maxEntries)
+		}
 		if err != nil {
 			return err
 		}

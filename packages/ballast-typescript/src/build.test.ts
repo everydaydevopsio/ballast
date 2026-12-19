@@ -419,6 +419,11 @@ describe('build', () => {
       }
       expect(content).toContain('## Deployment ownership');
       expect(content).toContain('Deployment owner and promotion target');
+      for (const target of ['cursor', 'opencode'] as const) {
+        const rendered = buildContent('sdlc-tools', target);
+        expect(rendered).toContain('docs/deployment.md');
+        expect(rendered).toContain('With authorization, record the answer');
+      }
       expect(
         Buffer.byteLength(buildClaudeFormat('sdlc-tools'), 'utf8')
       ).toBeLessThanOrEqual(5 * 1024);

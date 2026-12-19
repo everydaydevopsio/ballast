@@ -7,8 +7,8 @@
 
 ## Deployment ownership
 
-- Take the deployment owner and promotion target (for example a GitOps repository and its environments) from the "Deployment owner and promotion target" entry under Repository Facts in this repository's agent manifest.
-- When that entry is missing or still a placeholder, ask the user, then record the answer there. Never infer a deployment target from another repository, a tool's README, or these rules.
+- Take the deployment owner and promotion target (for example a GitOps repository and its environments) from the "Deployment owner and promotion target" entry under Repository Facts in this repository's agent manifest. For a Cursor-only or OpenCode-only installation without an agent manifest, use the `## Deployment owner and promotion target` section in `docs/deployment.md` instead.
+- When the entry or section is missing or still a placeholder, ask the user. With authorization, record the answer in the existing manifest, or create `docs/deployment.md` with that section if there is no manifest. Preserve other content in either file. Never infer a deployment target from another repository, a tool's README, or these rules.
 - Preparing a deployment change and applying or promoting it are separate approvals.
 
 ## Intake, planning, and environments

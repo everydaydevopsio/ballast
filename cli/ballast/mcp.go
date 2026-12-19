@@ -85,7 +85,7 @@ func serveMCP(input io.Reader, output io.Writer) error {
 			}
 			event := incoming{request: request, invalid: err != nil || request.JSONRPC != "2.0" || request.Method == ""}
 			if !event.invalid && len(request.ID) > 0 && request.Method == "tools/call" {
-				ctx, cancel := context.WithCancel(context.Background())
+				ctx, cancel := context.WithTimeout(context.Background(), mcpCLITimeout)
 				event.ctx = ctx
 				activeMu.Lock()
 				if active[string(request.ID)] != nil {
@@ -270,7 +270,11 @@ func callBallastMCPContext(ctx context.Context, name string, args mcpToolArgs) (
 		returnJSON, err := json.Marshal(summary)
 		return string(returnJSON), err
 	}
-	profiles, err := detectRepoProfilesWithConfig(root, config)
+	discoveryCtx := ctx
+	if discoveryCtx == nil {
+		discoveryCtx = context.Background()
+	}
+	profiles, err := detectRepoProfilesWithConfigContext(discoveryCtx, root, config, 10000)
 	if err != nil {
 		return "", fmt.Errorf("cannot inspect repository: %w", err)
 	}
@@ -492,7 +496,7 @@ func checkedMCPRoot(root string) (string, error) {
 	if err != nil || !info.IsDir() {
 		return "", errors.New("root must be an existing directory")
 	}
-	if findProjectRoot(real) != real || !hasRootMarker(real) {
+	if findProjectRoot(real) != real || !hasMCPRootMarker(real) {
 		return "", errors.New("root must be a software project root with a repository or language marker")
 	}
 	// A nested module can have its own language marker. An enclosing Git
@@ -512,6 +516,18 @@ func checkedMCPRoot(root string) (string, error) {
 		return "", err
 	}
 	return real, nil
+}
+
+func hasMCPRootMarker(dir string) bool {
+	if hasRootMarker(dir) || hasDockerfileMarker(dir) {
+		return true
+	}
+	for _, name := range []string{"requirements.txt", "tsconfig.json", "compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"} {
+		if fileExists(filepath.Join(dir, name)) {
+			return true
+		}
+	}
+	return false
 }
 
 func preflightMCPWrites(root string) error {

@@ -1,4 +1,4 @@
-<!-- ballast:rule id="typescript/sdlc-tools" version="5.24.0" checksum="4f4bfbb424cea17ef543976a6e1ed317c904d8d2aebff0b81c7f462818a8a190" -->
+<!-- ballast:rule id="typescript/sdlc-tools" version="5.24.0" checksum="558d16fe8227eb78cc8d26aa32199f0f9bf957c3a73995c165db90aacc0be38b" -->
 # SDLC Tools
 
 Everyday DevOps, Orchael, and Mark Callen tools for each delivery stage, with the alternative to use when a tool does not fit.
@@ -13,8 +13,8 @@ Everyday DevOps, Orchael, and Mark Callen tools for each delivery stage, with th
 
 ## Deployment ownership
 
-- Take the deployment owner and promotion target (for example a GitOps repository and its environments) from the "Deployment owner and promotion target" entry under Repository Facts in this repository's agent manifest.
-- When that entry is missing or still a placeholder, ask the user, then record the answer there. Never infer a deployment target from another repository, a tool's README, or these rules.
+- Take the deployment owner and promotion target (for example a GitOps repository and its environments) from the "Deployment owner and promotion target" entry under Repository Facts in this repository's agent manifest. For a Cursor-only or OpenCode-only installation without an agent manifest, use the `## Deployment owner and promotion target` section in `docs/deployment.md` instead.
+- When the entry or section is missing or still a placeholder, ask the user. With authorization, record the answer in the existing manifest, or create `docs/deployment.md` with that section if there is no manifest. Preserve other content in either file. Never infer a deployment target from another repository, a tool's README, or these rules.
 - Preparing a deployment change and applying or promoting it are separate approvals.
 
 ## Intake, planning, and environments

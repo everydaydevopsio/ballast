@@ -3,8 +3,11 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -843,6 +846,52 @@ func TestMCPRejectsNestedGitModuleRoot(t *testing.T) {
 	}
 	if got, err := checkedMCPRoot(root); err != nil || got != root {
 		t.Fatalf("repository root rejected: %s %v", got, err)
+	}
+}
+
+func TestMCPAcceptsSupportedStandaloneProjectMarkers(t *testing.T) {
+	for _, marker := range []string{"requirements.txt", "tsconfig.json", "Dockerfile", "compose.yaml", "docker-compose.yml"} {
+		t.Run(marker, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, marker), []byte("# project\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			result, err := callBallastMCP("ballast_inspect", mcpToolArgs{Root: root})
+			if err != nil || !strings.Contains(result, `"managed":false`) {
+				t.Fatalf("standalone %s rejected: %v %s", marker, err, result)
+			}
+		})
+	}
+}
+
+func TestMCPDiscoveryChecksCancellationAndScanBound(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"go.mod", "requirements.txt", "tsconfig.json"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("project\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	previous := walkDirFunc
+	t.Cleanup(func() { walkDirFunc = previous })
+	walkDirFunc = func(path string, visit fs.WalkDirFunc) error {
+		return filepath.WalkDir(path, func(current string, entry fs.DirEntry, err error) error {
+			if filepath.Base(current) == "go.mod" {
+				cancel()
+			}
+			return visit(current, entry, err)
+		})
+	}
+	if _, err := callBallastMCPContext(ctx, "ballast_inspect", mcpToolArgs{Root: root}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("discovery ignored cancellation: %v", err)
+	}
+	walkDirFunc = previous
+	if _, err := detectRepoProfilesWithConfigContext(context.Background(), root, nil, 2); err == nil || !strings.Contains(err.Error(), "exceeds 2 entries") {
+		t.Fatalf("discovery ignored scan bound: %v", err)
 	}
 }
 
