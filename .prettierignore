@@ -4,3 +4,6 @@ coverage
 *.log
 .DS_Store
 pnpm-lock.yaml
+# Verbatim legacy rule output used by patcher tests; must not be reformatted.
+testdata/legacy-rules/*.md
+!testdata/legacy-rules/README.md

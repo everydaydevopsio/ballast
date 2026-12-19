@@ -32,7 +32,7 @@ var (
 var isStdinInteractiveFunc = isStdinInteractive
 
 var (
-	commonAgents   = []string{"local-dev", "docs", "cicd", "observability", "publishing", "git-hooks", "tasks", "plan-lifecycle", "spec-kit", "testing-process", "core"}
+	commonAgents   = []string{"local-dev", "docs", "cicd", "observability", "publishing", "git-hooks", "tasks", "plan-lifecycle", "spec-kit", "testing-process", "sdlc-tools", "core"}
 	languageAgents = []string{"linting", "logging", "testing"}
 	commonSkills   = []string{
 		"owasp-security-scan",
@@ -104,6 +104,10 @@ func withImplicitAgents(agents []string) []string {
 	}
 	if contains(resolved, "testing") && !contains(resolved, "testing-process") {
 		resolved = append(resolved, "testing-process")
+	}
+	// Every Ballast-managed repository gets the SDLC tool guidance.
+	if len(resolved) > 0 && !contains(resolved, "sdlc-tools") {
+		resolved = append(resolved, "sdlc-tools")
 	}
 	return resolved
 }
@@ -1554,6 +1558,7 @@ func repositoryFactsSection() []string {
 		"- Canonical config files: `<paths agents should read before falling back to discovery>`",
 		"- Primary CI workflows: `<workflow filenames>`",
 		"- Primary release/publish workflows: `<workflow filenames>`",
+		"- Deployment owner and promotion target: `<team, GitOps repository, and environments, or none>`",
 		"- Preferred build/test/lint/format/coverage commands: `<commands>`",
 		"- Coverage threshold: `<value>`",
 		"- Generated or protected paths agents should avoid editing directly: `<paths>`",
@@ -1948,6 +1953,85 @@ func mergeYAMLBlocks(existingBlock, canonicalBlock string) string {
 	return strings.TrimRight(strings.Join(lines, "\n"), "\n")
 }
 
+// supersededFrontmatterValues lists frontmatter values Ballast once generated
+// whose wording has since changed. They are compared on the decoded scalar
+// with whitespace collapsed, so a value a YAML writer folded across lines, or
+// wrote as a block scalar, still matches and gives way to the canonical value.
+var supersededFrontmatterValues = map[string][]string{
+	"description": {"Branch-local TODO tracking - manage tasks/todo.md and triage before PR"},
+}
+
+// yamlScalarValue decodes a top-level scalar block ("key: value" with any
+// continuation lines, quotes, or a folded/literal block indicator) to its
+// value with whitespace collapsed. It is deliberately loose: it is only used
+// to compare against known legacy values.
+func yamlScalarValue(blockText string) string {
+	_, rest, found := strings.Cut(blockText, ":")
+	if !found {
+		return ""
+	}
+	lines := strings.Split(rest, "\n")
+	first := strings.TrimSpace(lines[0])
+	for _, indicator := range []string{">-", ">+", ">", "|-", "|+", "|"} {
+		if first == indicator || strings.HasPrefix(first, indicator+" ") {
+			// Block scalar: the indicator line may carry a comment; the
+			// content lines hold no comments ("#" is literal there).
+			return strings.Join(strings.Fields(strings.Join(lines[1:], " ")), " ")
+		}
+	}
+	value := strings.Join(strings.Fields(rest), " ")
+	if value != "" && (value[0] == '\'' || value[0] == '"') {
+		// Quoted scalar, optionally followed by a comment.
+		if decoded, ok := decodeYAMLQuotedScalar(value); ok {
+			return decoded
+		}
+		return value
+	}
+	// Plain scalar: " #" starts a comment.
+	if index := strings.Index(value, " #"); index >= 0 {
+		value = strings.TrimSpace(value[:index])
+	}
+	return value
+}
+
+// decodeYAMLQuotedScalar scans forward from the opening quote to the real
+// closing delimiter, honouring YAML escapes (” inside single quotes, a
+// backslash inside double quotes), and accepts only a comment after it. A
+// quote inside a trailing comment (such as an apostrophe) is never taken as
+// the closing delimiter.
+func decodeYAMLQuotedScalar(value string) (string, bool) {
+	quote := value[0]
+	var decoded strings.Builder
+	for i := 1; i < len(value); i++ {
+		c := value[i]
+		switch {
+		case quote == '\'' && c == '\'' && i+1 < len(value) && value[i+1] == '\'':
+			decoded.WriteByte('\'')
+			i++
+		case quote == '"' && c == '\\' && i+1 < len(value):
+			decoded.WriteByte(value[i+1])
+			i++
+		case c == quote:
+			after := strings.TrimSpace(value[i+1:])
+			if after == "" || strings.HasPrefix(after, "#") {
+				return decoded.String(), true
+			}
+			return "", false
+		default:
+			decoded.WriteByte(c)
+		}
+	}
+	return "", false
+}
+
+func isSupersededYAMLBlock(key, blockText string) bool {
+	legacy, ok := supersededFrontmatterValues[key]
+	if !ok {
+		return false
+	}
+	return slices.Contains(legacy, yamlScalarValue(blockText))
+}
+
 func mergeYAMLMappingContent(existingYAML, canonicalYAML string) (string, bool) {
 	existingPreamble, existingBlocks := parseTopLevelYAMLBlocks(existingYAML)
 	canonicalPreamble, canonicalBlocks := parseTopLevelYAMLBlocks(canonicalYAML)
@@ -1970,7 +2054,7 @@ func mergeYAMLMappingContent(existingYAML, canonicalYAML string) (string, bool) 
 	}
 	for _, block := range canonicalBlocks {
 		canonicalKeys[block.key] = struct{}{}
-		if existing, ok := existingByKey[block.key]; ok {
+		if existing, ok := existingByKey[block.key]; ok && !isSupersededYAMLBlock(block.key, existing) {
 			parts = append(parts, mergeYAMLBlocks(existing, block.text))
 		} else {
 			parts = append(parts, block.text)
@@ -2032,10 +2116,122 @@ func parseMarkdownBody(content string) (string, []markdownSection) {
 	return intro, sections
 }
 
+// supersededRuleLines lists exact lines Ballast once generated whose policy
+// has since changed. A user-edited rule keeps its own text through the merge,
+// so these legacy lines (frontmatter included) are rewritten in place; any
+// line the user added is left alone.
+var supersededRuleLines = [][2]string{
+	{
+		"Keep `tasks/todo.md` aligned with the structured execution template, and make sure outstanding work is resolved or promoted before a PR is completed.",
+		"Keep `tasks/todo.md` aligned with the structured execution template, and consolidate outstanding work into the configured task system during the PR, then delete the file before merge.",
+	},
+	{
+		"Manage `tasks/todo.md` during branch work. Triage all unchecked items before creating a PR.",
+		"Manage `tasks/todo.md` during branch work. Consolidate unchecked items into the task system during the PR, then delete the file before merge.",
+	},
+	{
+		"- **Branch TODO triage**: track branch work in `tasks/todo.md`; before creating a PR, resolve, promote (to the configured task system), or remove every unchecked item.",
+		"- **Branch TODO consolidation**: track branch work in `tasks/todo.md`, one per branch; during the PR, resolve, promote (to the configured task system), or remove every unchecked item, then delete the file before merge.",
+	},
+	{
+		"**Severity:** <Critical|High|Medium|Low>",
+		"**Severity:** <High|Medium|Low>",
+	},
+	{
+		"- `tasks/todo.md` may merge into `main` as the record of branch work.",
+		"- `tasks/todo.md` does not merge into the default branch; the PR description and linked issues are the durable record.",
+	},
+	{
+		"- Items promoted to tracked issues should include the issue URL before the PR is merged.",
+		"- Items promoted to tracked issues must have their issue URLs in the PR description before the PR is merged.",
+	},
+	{
+		"description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR'",
+		"description: 'Branch-local TODO tracking - manage tasks/todo.md and consolidate it during the PR'",
+	},
+	{
+		"description: Branch-local TODO tracking - manage tasks/todo.md and triage before PR",
+		"description: Branch-local TODO tracking - manage tasks/todo.md and consolidate it during the PR",
+	},
+}
+
+// supersededSection describes a Ballast-generated section that canonical
+// output no longer carries. signature is a line of the generated body, so a
+// user-authored section that merely reuses the heading is preserved.
+// legacyLines are stripped and whatever a team added moves into carryTo;
+// without legacyLines the whole section is dropped.
+type supersededSection struct {
+	heading     string
+	signature   string
+	legacyLines []string
+	carryTo     string
+}
+
+var supersededSections = []supersededSection{
+	{heading: "## Repository Tool Policy", signature: "Check `.rulesrc.json` `tools` before adding, installing, or running language tooling."},
+	{
+		heading:   "## Before Creating a PR",
+		signature: "When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items",
+		legacyLines: []string{
+			"When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items, unresolved acceptance criteria, missing test evidence, and unfinished outcome notes.",
+			"Do not proceed with the PR until each remaining item has been triaged:",
+			"1. Resolve it now.",
+			"2. Promote it to the configured task system and record the issue link.",
+			"3. Remove it only if it is no longer relevant.",
+		},
+		carryTo: "## PR Consolidation and Cleanup",
+	},
+}
+
+var excessBlankLines = regexp.MustCompile(`\n{3,}`)
+
+func replaceSupersededLines(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		for _, pair := range supersededRuleLines {
+			if line == pair[0] {
+				lines[i] = pair[1]
+				break
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// supersededRemnant reports whether a section is a superseded Ballast section
+// and, if so, the team-added text left after stripping generated lines and
+// where to carry it.
+func supersededRemnant(heading, text string) (remnant, carryTo string, superseded bool) {
+	for _, rule := range supersededSections {
+		if heading != rule.heading || !strings.Contains(text, rule.signature) {
+			continue
+		}
+		if len(rule.legacyLines) == 0 {
+			return "", "", true
+		}
+		legacy := make(map[string]struct{}, len(rule.legacyLines))
+		for _, line := range rule.legacyLines {
+			legacy[line] = struct{}{}
+		}
+		lines := strings.Split(text, "\n")[1:]
+		kept := make([]string, 0, len(lines))
+		for _, line := range lines {
+			if _, ok := legacy[strings.TrimRight(line, " \t")]; ok {
+				continue
+			}
+			kept = append(kept, line)
+		}
+		remnant = strings.TrimSpace(excessBlankLines.ReplaceAllString(strings.Join(kept, "\n"), "\n\n"))
+		return remnant, rule.carryTo, true
+	}
+	return "", "", false
+}
+
 func mergeMarkdownBodies(existing, canonical string) string {
 	if strings.TrimSpace(existing) == "" {
 		return normalizeLineEndings(canonical)
 	}
+	existing = normalizeLineEndings(existing)
 	existingIntro, existingSections := parseMarkdownBody(existing)
 	canonicalIntro, canonicalSections := parseMarkdownBody(canonical)
 	existingByHeading := make(map[string]string, len(existingSections))
@@ -2046,6 +2242,30 @@ func mergeMarkdownBodies(existing, canonical string) string {
 	for _, section := range canonicalSections {
 		canonicalHeadings[section.heading] = struct{}{}
 	}
+
+	// Drop stale Ballast-generated sections instead of preserving them like
+	// user-authored ones, but carry any team additions into the replacement.
+	carried := map[string][]string{}
+	trailing := make([]string, 0, len(existingSections))
+	for _, section := range existingSections {
+		if _, ok := canonicalHeadings[section.heading]; ok {
+			continue
+		}
+		remnant, carryTo, superseded := supersededRemnant(section.heading, section.text)
+		if !superseded {
+			trailing = append(trailing, section.text)
+			continue
+		}
+		if remnant == "" {
+			continue
+		}
+		if _, ok := canonicalHeadings[carryTo]; ok && carryTo != "" {
+			carried[carryTo] = append(carried[carryTo], remnant)
+		} else {
+			trailing = append(trailing, section.heading+"\n\n"+remnant)
+		}
+	}
+
 	parts := make([]string, 0, len(existingSections)+len(canonicalSections)+1)
 	intro := existingIntro
 	if intro == "" {
@@ -2055,27 +2275,16 @@ func mergeMarkdownBodies(existing, canonical string) string {
 		parts = append(parts, intro)
 	}
 	for _, section := range canonicalSections {
+		text := section.text
 		if existingText, ok := existingByHeading[section.heading]; ok {
-			parts = append(parts, existingText)
-		} else {
-			parts = append(parts, section.text)
+			text = existingText
 		}
+		if extra := carried[section.heading]; len(extra) > 0 {
+			text = strings.Join(append([]string{text}, extra...), "\n\n")
+		}
+		parts = append(parts, text)
 	}
-	for _, section := range existingSections {
-		if _, ok := canonicalHeadings[section.heading]; ok {
-			continue
-		}
-		// The tool policy is Ballast-generated; when canonical output no longer
-		// carries it (it moved to the target manifest), drop the stale copy
-		// instead of preserving it like a user-authored section. Match on the
-		// generated body signature so a user-authored section that merely
-		// reuses the heading is preserved.
-		if section.heading == "## Repository Tool Policy" &&
-			strings.Contains(section.text, "Check `.rulesrc.json` `tools` before adding, installing, or running language tooling.") {
-			continue
-		}
-		parts = append(parts, section.text)
-	}
+	parts = append(parts, trailing...)
 	return strings.TrimRight(strings.Join(parts, "\n\n"), "\n") + "\n"
 }
 
@@ -2091,6 +2300,7 @@ func patchRuleContent(existing, canonical, target string) string {
 	if verifyRuleChecksum(normalizeLineEndings(existing)) {
 		return normalizeLineEndings(canonical)
 	}
+	existing = replaceSupersededLines(normalizeLineEndings(existing))
 	if target == "cursor" || target == "opencode" {
 		existingFrontmatter, existingBody := splitFrontmatterDocument(existing)
 		canonicalFrontmatter, canonicalBody := splitFrontmatterDocument(canonical)

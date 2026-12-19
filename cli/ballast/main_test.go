@@ -3805,7 +3805,7 @@ func TestResolveMonorepoPlanSkillOnlyInstallPreservesConfigAgents(t *testing.T) 
 			t.Fatalf("expected language invocation to omit skill flags, got %q", got)
 		}
 	}
-	if !reflect.DeepEqual(plan.Config.Agents, []string{"local-dev", "linting"}) {
+	if !reflect.DeepEqual(plan.Config.Agents, []string{"local-dev", "linting", "sdlc-tools"}) {
 		t.Fatalf("expected saved config to preserve existing agents, got %#v", plan.Config.Agents)
 	}
 	if !reflect.DeepEqual(plan.Config.Skills, []string{"owasp-security-scan", "ballast-audit"}) {
@@ -4077,8 +4077,14 @@ func TestResolveMonorepoPlanRemoveLanguageCleanupOnly(t *testing.T) {
 	if got := plan.Config.Tools["typescript"]; !reflect.DeepEqual(got, []string{"pnpm", "corepack"}) {
 		t.Fatalf("expected typescript tools to remain, got %#v", plan.Config.Tools)
 	}
+	// Removal-only runs write no rules, so they must not adopt the implicit
+	// sdlc-tools agent: the manifest would then reference a rule file that was
+	// never installed.
 	if !reflect.DeepEqual(plan.Common, []string{"local-dev"}) {
-		t.Fatalf("expected cleanup-only plan to keep common rule selection, got %#v", plan.Common)
+		t.Fatalf("expected cleanup-only plan to keep the saved common rule selection only, got %#v", plan.Common)
+	}
+	if slices.Contains(plan.Config.Agents, "sdlc-tools") {
+		t.Fatalf("expected cleanup-only plan not to add sdlc-tools to saved agents, got %#v", plan.Config.Agents)
 	}
 	if !reflect.DeepEqual(plan.Language, []string{"linting"}) {
 		t.Fatalf("expected cleanup-only plan to keep language rule selection, got %#v", plan.Language)
@@ -8209,4 +8215,12 @@ func ballastContent(t *testing.T, root string) {
 	mustWriteFile(t, filepath.Join(root, "agents", "linting", "content.md"), "agent\n")
 	mustWriteFile(t, filepath.Join(root, "skills", "example", "SKILL.md"), "skill\n")
 	mustWriteFile(t, filepath.Join(root, "packages", "ballast-typescript", "bin", "ballast.js"), "#!/usr/bin/env node\n")
+}
+
+func TestDiscoverRepositoryFactsSectionIncludesDeploymentOwner(t *testing.T) {
+	section := strings.Join(discoverRepositoryFactsSection(t.TempDir()), "\n")
+	want := "- Deployment owner and promotion target: `<team, GitOps repository, and environments, or none>`"
+	if !strings.Contains(section, want) {
+		t.Fatalf("expected repository facts to include %q, got:\n%s", want, section)
+	}
 }

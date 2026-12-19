@@ -1387,6 +1387,7 @@ function getRepositoryFactsSection(): string[] {
     '- Canonical config files: `<paths agents should read before falling back to discovery>`',
     '- Primary CI workflows: `<workflow filenames>`',
     '- Primary release/publish workflows: `<workflow filenames>`',
+    '- Deployment owner and promotion target: `<team, GitOps repository, and environments, or none>`',
     '- Preferred build/test/lint/format/coverage commands: `<commands>`',
     '- Coverage threshold: `<value>`',
     '- Generated or protected paths agents should avoid editing directly: `<paths>`',

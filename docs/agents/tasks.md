@@ -8,6 +8,7 @@ The **tasks** agent keeps branch-local work tracking and durable task-system han
 
 - Task-system guidance for GitHub Issues, Jira, or Linear through `taskSystem`.
 - MCP setup checks for the configured task system.
+- A ticket lifecycle for the configured tracker: how to assign and start an issue at intake, and when it may be closed or transitioned to Done.
 - `tasks/todo.md` as the branch-local execution, evidence, and triage artifact.
 - `tasks/lessons.md` as durable learning after corrections or repeated failure patterns.
 

@@ -59,6 +59,7 @@ Read and follow these rule files in `.codex/rules/` when they apply:
 - `.codex/rules/common/tasks-task-system.md` — Rules for common/tasks-task-system
 - `.codex/rules/common/tasks-todo.md` — Rules for common/tasks-todo
 - `.codex/rules/common/testing-process.md` — Rules for common/testing-process
+- `.codex/rules/common/sdlc-tools.md` — Rules for common/sdlc-tools
 - `.codex/rules/typescript/typescript-linting.md` — Rules for typescript/linting
 - `.codex/rules/typescript/typescript-logging.md` — Rules for typescript/logging
 - `.codex/rules/typescript/typescript-testing.md` — Rules for typescript/testing
@@ -96,8 +97,8 @@ Read and use these skill files in `.codex/skills/` when they are relevant:
 
 ### Review severity guidelines
 
-- Flag P0/P1 issues only when there is a concrete failure mode or credible risk.
-- Treat missing tests as P1 when the change affects behavior, auth, billing, persistence, migrations, concurrency, permissions, or user-visible output.
-- Treat documentation gaps as P1 only when the change alters setup, public APIs, release/deploy steps, or user-visible behavior.
-- Use P3/Nit only for polish, and never block merge on personal preference.
+- Flag High issues only when there is a concrete failure mode or credible risk.
+- Treat missing tests as High when the change affects behavior, auth, billing, persistence, migrations, concurrency, permissions, or user-visible output.
+- Treat documentation gaps as High only when the change alters setup, public APIs, release/deploy steps, or user-visible behavior.
+- Use Low only for polish, and never block merge on personal preference.
 <!-- END CODEX REVIEWER INSTALLER: agents-review-expectations -->

@@ -1,0 +1,9 @@
+---
+description: 'SDLC tools - which Everyday DevOps, Orchael, and Mark Callen tool fits each delivery stage, and its alternative'
+alwaysApply: false
+globs:
+  - '.rulesrc.json'
+  - '**/AGENTS.md'
+  - '**/CLAUDE.md'
+  - '.github/workflows/**'
+---

@@ -341,6 +341,89 @@ describe('build', () => {
       expect(content).not.toContain('{{taskSystem}}');
     });
 
+    test.each([
+      [
+        'github',
+        'gh issue edit <n> --add-assignee <login>',
+        ['Linear', 'Jira']
+      ],
+      [
+        'linear',
+        "Linear's suggested branch name",
+        ['gh issue edit', '<KEY>-<n>']
+      ],
+      [
+        'jira',
+        'issue key (`<KEY>-<n>`)',
+        ['gh issue edit', "Linear's suggested"]
+      ]
+    ] as const)(
+      'renders only the %s ticket lifecycle',
+      (taskSystem, expected, absent) => {
+        const content = buildContent(
+          'tasks',
+          'claude',
+          'task-system',
+          'typescript',
+          { variables: { taskSystem } }
+        );
+        const lifecycle = content.slice(
+          content.indexOf('## Ticket Lifecycle'),
+          content.indexOf('## Important Notes')
+        );
+        expect(lifecycle).toContain('**Intake:**');
+        expect(lifecycle).toContain('**Closure:**');
+        expect(lifecycle).toContain(expected);
+        for (const other of absent) {
+          expect(lifecycle).not.toContain(other);
+        }
+        expect(content).not.toContain('BALLAST_IF');
+      }
+    );
+
+    test('omits the ticket lifecycle when no task system is configured', () => {
+      const content = buildContent(
+        'tasks',
+        'claude',
+        'task-system',
+        'typescript',
+        { variables: { taskSystem: 'none' } }
+      );
+      expect(content).not.toContain('## Ticket Lifecycle');
+    });
+
+    test('sdlc-tools names an alternative for every tool and fits the rule budget', () => {
+      const content = getContent('sdlc-tools');
+      const entries = content
+        .split('\n')
+        .filter((line) => /^- \*\*[A-Za-z-]+\*\* \(`/.test(line));
+      expect(entries).toHaveLength(9);
+      for (const entry of entries) {
+        expect(entry).toContain('*Alternative:*');
+      }
+      for (const repo of [
+        'everydaydevopsio/ballast',
+        'everydaydevopsio/bosun',
+        'everydaydevopsio/castoff',
+        'everydaydevopsio/pilot',
+        'everydaydevopsio/hail',
+        'everydaydevopsio/luff',
+        'orchael/bridgectl',
+        'orchael/desktopctl',
+        'markcallen/env-secrets'
+      ]) {
+        expect(content).toContain(repo);
+      }
+      for (const removed of ['hatch', 'bilge', 'novnc', 'ses-email-client']) {
+        expect(content).not.toContain(removed);
+      }
+      expect(content).toContain('## Deployment ownership');
+      expect(content).toContain('Deployment owner and promotion target');
+      expect(
+        Buffer.byteLength(buildClaudeFormat('sdlc-tools'), 'utf8')
+      ).toBeLessThanOrEqual(5 * 1024);
+    });
+
     test('returns tasks task-system content for none without mandatory tracker guidance', () => {
       const content = getContent('tasks', 'task-system', 'typescript', {
         variables: { taskSystem: 'none' }
@@ -390,7 +473,11 @@ describe('build', () => {
       expect(content).toContain('# Lessons');
       expect(content).toContain('Root cause pattern:');
       expect(content).toContain('### Issue #N: <Short Description>');
-      expect(content).toContain('**Severity:** <Critical|High|Medium|Low>');
+      expect(content).toContain('**Severity:** <High|Medium|Low>');
+      expect(content).toContain('## PR Consolidation and Cleanup');
+      expect(content).toContain(
+        'Delete `tasks/todo.md` so it never reaches the default branch, then get the final review on that commit'
+      );
       expect(content).toContain('**Option A (Recommended)**');
       expect(content).toContain('**Decision Request**');
     });
@@ -1072,6 +1159,9 @@ alwaysApply: false
       expect(content).toContain('# AGENTS.md');
       expect(content).toContain('## Repository Facts');
       expect(content).toContain('Canonical GitHub repo: `<OWNER/REPO>`');
+      expect(content).toContain(
+        '- Deployment owner and promotion target: `<team, GitOps repository, and environments, or none>`'
+      );
       expect(content).toContain(
         'Prefer facts stored here over re-deriving them with shell commands on every task.'
       );

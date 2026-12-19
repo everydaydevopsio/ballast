@@ -6,7 +6,7 @@ Compact engineering invariants for this repository (`ruleProfile: minimal`). The
 
 - **Branch before code**: never edit files on the default branch; create a task branch (`issue-<n>-<slug>` when an issue exists) before changes. Read-only investigation needs no branch.
 - **TDD for behavioral changes**: write a failing test first, confirm it fails for the right reason, implement the minimum to pass, then refactor green. Cover failure paths, not only the happy path.
-- **Branch TODO triage**: track branch work in `tasks/todo.md`; before creating a PR, resolve, promote (to the configured task system), or remove every unchecked item.
+- **Branch TODO consolidation**: track branch work in `tasks/todo.md`, one per branch; during the PR, resolve, promote (to the configured task system), or remove every unchecked item, then delete the file before merge.
 - **Releases**: publish only from `v`-prefixed semver tags created by the release workflow; artifact version must equal the tag; CI workflows cancel superseded runs, publish workflows never cancel in-flight runs.
 - **Generated outputs**: do not edit generated files directly; change the source and regenerate. Respect the Repository Tool Policy in this file's manifest.
 

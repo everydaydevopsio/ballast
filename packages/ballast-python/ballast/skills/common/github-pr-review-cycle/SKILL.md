@@ -167,6 +167,18 @@ gh pr checks --watch
 
 If checks fail, inspect the failing logs, fix the root cause, run relevant validation locally, push, and re-check before requesting another review.
 
+## Consolidate Branch Tasks
+
+Consolidate `tasks/todo.md`, when the branch has one, once review findings are fixed and **before** the final review request, so the reviewed commit is the one that merges:
+
+1. Resolve, promote to the configured task system, or remove every unchecked item, as the `tasks/todo.md` rule describes.
+2. Add each promoted item's issue link to the PR description.
+3. Copy the outcome and validation evidence the file holds (completed acceptance criteria, commands run and their results, rollback notes) into the PR description. The PR description and linked issues are the durable record once the file is gone.
+4. Delete `tasks/todo.md` in a commit, push, and confirm CI passes on that commit.
+5. Request review on the resulting HEAD. Consolidation commits count as a review cycle: if resolving items or deleting the file landed after the latest settled review, that review does not cover HEAD.
+
+If the cycle limit is reached before a review settles on the consolidated HEAD, report the review as pending on that commit; do not report the PR as ready to merge. Do not report it as ready while any item is untriaged.
+
 ## Reviewer: Copilot
 
 **Request.** Use `@copilot` only with `--reviewer` or `--add-reviewer`. Do not use `--add-assignee`, `copilot-pull-request-reviewer[bot]`, `github-copilot[bot]`, or the requested-reviewers API as a substitute.
@@ -343,4 +355,4 @@ If the skill returns something that does not meet the contract — no file refer
 
 ## Report
 
-When the loop ends, report: the PR URL, the reviewer used, the cycle count, validation commands run, CI state, the current head commit, the latest review timestamp, and whether any review request or Bosun job remains pending.
+When the loop ends, report: the PR URL, the reviewer used, the cycle count, the branch-task consolidation result (issues created, items removed), validation commands run, CI state, the current head commit, the latest review timestamp, and whether any review request or Bosun job remains pending.
