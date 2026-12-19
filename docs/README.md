@@ -2,6 +2,8 @@
 
 Ballast supports TypeScript, Python, Go, Ansible, Terraform, Dart, and Docker.
 
+Portable user-level SDLC guidance for Claude Code and Codex is documented in [user-sdlc-rules.md](user-sdlc-rules.md). It installs independently of any Ballast-managed project.
+
 ## Agent Families
 
 Common agents (all language packs):

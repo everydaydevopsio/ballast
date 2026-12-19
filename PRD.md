@@ -718,3 +718,18 @@ Agents in Ballast-managed repositories have no installable guidance on which Eve
 5. The `tasks/todo.md` rule and the review cycle skill describe consolidation during the PR and deletion before merge.
 6. Patching a user-edited legacy `tasks/todo.md` rule with each backend yields the consolidation policy without the old merge permission, while keeping user-added bullets and sections.
 7. Automated tests cover the implicit agent in each backend, the lifecycle rendering, the `none` case, the tool entries, the deployment fact, and the rule size.
+
+## Portable User SDLC Rules
+
+### Requirements
+
+1. Ballast is the canonical source and distributor of portable, technology-agnostic user SDLC guidance, including a cross-cutting security standard. A generic project must not require Ballast project configuration, network access, or a tracker to use it.
+2. The wrapper installs a versioned and checksummed bundle into stable user data storage and marked references into active Claude Code and Codex user instruction files, respecting their supported config overrides. It preserves unrelated content, rejects edited or unrelated files, supports migration from the former dotfiles symlinks, and can remove its own content safely.
+3. Project rules instantiate generic guidance with concrete tools, controls, policies, evidence, and exceptions. They can refine but must not silently negate security requirements; conflicts and missing controls are reported according to provider precedence and authorized policy.
+4. The existing audit skill and a read-only wrapper audit distinguish installed configuration, version and checksum drift, provider discoverability, project control mapping, and observed compliance. They do not treat a reference as proof of a loaded instruction or a rule as proof of a working control. No private transcript or raw telemetry is transferred by these commands.
+
+### Acceptance Criteria
+
+1. Tests cover fresh and repeat install, update, migration, removal, both providers, custom content, missing and duplicate references, drifted and stale versions, paths with spaces, config overrides, and generic and Ballast-configured projects.
+2. The audit reports missing, outdated, drifted, inaccessible, configured, and unknown states when appropriate, including security mapping gaps and the limit of static evidence.
+3. Dotfiles can remove its old stage files without leaving a broken legacy link before the new Ballast installer runs.

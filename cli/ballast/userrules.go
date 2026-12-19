@@ -1,0 +1,421 @@
+package main
+
+import (
+	"crypto/sha256"
+	"embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+)
+
+//go:embed userrules/files/*.md userrules/files/sdlc/*.md
+var userRulesFiles embed.FS
+
+const rulesBegin = "<!-- ballast:user-rules begin"
+const rulesEnd = "<!-- ballast:user-rules end -->"
+const rulesFileMarker = "<!-- ballast:user-rules-file version="
+
+func managedRulesFile(data []byte) bool {
+	parts := strings.SplitN(string(data), "\n", 2)
+	if len(parts) != 2 || !strings.HasPrefix(parts[0], rulesFileMarker) || !strings.HasSuffix(parts[0], " -->") {
+		return false
+	}
+	return strings.Contains(parts[0], fmt.Sprintf(" checksum=%x -->", sha256.Sum256([]byte(parts[1]))))
+}
+
+func installedRulesVersion(data []byte) string {
+	line := strings.SplitN(string(data), "\n", 2)[0]
+	if !strings.HasPrefix(line, rulesFileMarker) {
+		return ""
+	}
+	return strings.SplitN(strings.TrimPrefix(line, rulesFileMarker), " ", 2)[0]
+}
+
+func userRulesDir() (string, error) {
+	if dir := os.Getenv("XDG_DATA_HOME"); dir != "" {
+		if !filepath.IsAbs(dir) {
+			return "", fmt.Errorf("XDG_DATA_HOME must be absolute")
+		}
+		return filepath.Join(dir, "ballast", "sdlc"), nil
+	}
+	if runtime.GOOS == "windows" {
+		base, err := os.UserConfigDir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(base, "ballast", "sdlc"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".local", "share", "ballast", "sdlc"), nil
+}
+
+func claudeImportPath(core string, windows bool) string {
+	if windows {
+		core = strings.ReplaceAll(core, `\`, "/")
+	}
+	return strings.ReplaceAll(core, " ", `\ `)
+}
+
+func rulesBlock(target, core string) string {
+	var instruction string
+	if target == "claude" {
+		// Claude's @ import splits paths at unescaped spaces.
+		instruction = "@" + claudeImportPath(core, runtime.GOOS == "windows")
+	} else {
+		instruction = fmt.Sprintf("For software work, read the shared SDLC guidance at %q before acting. Read its stage and reference files on demand. Repository instructions and explicit user requests take precedence.", core)
+	}
+	return fmt.Sprintf("%s version=%s checksum=%x -->\n%s\n%s", rulesBegin, normalizeVersion(resolveVersion()), sha256.Sum256([]byte(instruction)), instruction, rulesEnd)
+}
+
+func rulesBlockState(content string) (start, end int, state string) {
+	start = strings.Index(content, rulesBegin)
+	end = strings.Index(content, rulesEnd)
+	if start < 0 && end < 0 {
+		return -1, -1, "missing"
+	}
+	if start < 0 || end < start || strings.Count(content, rulesBegin) != 1 || strings.Count(content, rulesEnd) != 1 {
+		return start, end, "drifted"
+	}
+	markerEnd := strings.Index(content[start:], "-->")
+	if markerEnd < 0 || start+markerEnd > end {
+		return start, end, "drifted"
+	}
+	markerEnd += start + 3
+	marker := content[start:markerEnd]
+	segment := content[markerEnd:end]
+	if len(segment) < 2 || segment[0] != '\n' || segment[len(segment)-1] != '\n' {
+		return start, end, "drifted"
+	}
+	body := segment[1 : len(segment)-1]
+	if !strings.Contains(marker, fmt.Sprintf("checksum=%x -->", sha256.Sum256([]byte(body)))) {
+		return start, end, "drifted"
+	}
+	version := ""
+	for _, field := range strings.Fields(marker) {
+		if strings.HasPrefix(field, "version=") {
+			version = strings.TrimPrefix(field, "version=")
+		}
+	}
+	if version == "" {
+		return start, end, "drifted"
+	}
+	if compareUserSkillVersion(version) > 0 {
+		return start, end, "newer"
+	}
+	if compareUserSkillVersion(version) < 0 {
+		return start, end, "outdated"
+	}
+	return start, end, "configured"
+}
+
+func rulesReferenceVersion(content string) string {
+	start := strings.Index(content, rulesBegin)
+	if start < 0 {
+		return ""
+	}
+	end := strings.Index(content[start:], "-->")
+	if end < 0 {
+		return ""
+	}
+	for _, field := range strings.Fields(content[start : start+end]) {
+		if strings.HasPrefix(field, "version=") {
+			return strings.TrimPrefix(field, "version=")
+		}
+	}
+	return ""
+}
+
+func replaceRulesBlock(content, block string) (string, error) {
+	start, end, state := rulesBlockState(content)
+	if state == "drifted" || state == "newer" {
+		return "", fmt.Errorf("Ballast user rules block is %s; preserved", state)
+	}
+	if start >= 0 {
+		end += len(rulesEnd)
+		if block == "" {
+			before, after := content[:start], content[end:]
+			if strings.HasSuffix(before, "\n") && strings.HasPrefix(after, "\n") {
+				return before[:len(before)-1] + after[1:], nil
+			}
+			return before + after, nil
+		}
+		return content[:start] + block + content[end:], nil
+	}
+	if block == "" {
+		return content, nil
+	}
+	if strings.TrimSpace(content) == "" {
+		return block + "\n", nil
+	}
+	return content + "\n" + block + "\n", nil
+}
+
+func legacyDotfilesLink(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	if filepath.Base(resolved) != "AGENTS.md" || filepath.Base(filepath.Dir(resolved)) != "agents" {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	return err == nil && (strings.HasPrefix(string(data), "# Global Agent Rules\n") || strings.HasPrefix(string(data), "# Ballast SDLC rule handoff\n"))
+}
+
+func rulesProviderPath(target string) (string, error) {
+	base, err := userSkillBaseDir(target)
+	if err != nil {
+		return "", err
+	}
+	name := "AGENTS.md"
+	if target == "claude" {
+		name = "CLAUDE.md"
+	}
+	return filepath.Join(base, name), nil
+}
+
+func preflightRulesProviders() error {
+	for _, target := range userSkillTargets {
+		path, err := rulesProviderPath(target)
+		if err != nil {
+			return err
+		}
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			return fmt.Errorf("provider path is a directory: %s", path)
+		}
+		if info.Mode()&os.ModeSymlink != 0 && !legacyDotfilesLink(path) {
+			return fmt.Errorf("unrelated provider symlink preserved: %s", path)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		_, _, state := rulesBlockState(string(data))
+		if state == "drifted" || state == "newer" {
+			return fmt.Errorf("provider reference %s is %s; preserved", path, state)
+		}
+	}
+	return nil
+}
+
+func runUserRules(args []string) int {
+	action := "install"
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		action, args = args[0], args[1:]
+	}
+	if !slices.Contains([]string{"install", "remove", "status", "audit"}, action) || len(args) > 0 {
+		fmt.Println("Usage: ballast user-rules [install|remove|status|audit]")
+		return 1
+	}
+	dir, err := userRulesDir()
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	core := filepath.Join(dir, "AGENTS.md")
+	if action == "audit" {
+		return auditUserRules(dir)
+	}
+	if action == "install" {
+		if err := preflightRulesProviders(); err != nil {
+			fmt.Println(err)
+			return 1
+		}
+		if err := installRulesFiles(dir); err != nil {
+			fmt.Println(err)
+			return 1
+		}
+	}
+	failed := false
+	for _, target := range userSkillTargets {
+		path, err := rulesProviderPath(target)
+		if err != nil {
+			fmt.Println(err)
+			failed = true
+			continue
+		}
+		info, statErr := os.Lstat(path)
+		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+			fmt.Println(statErr)
+			failed = true
+			continue
+		}
+		legacy := statErr == nil && legacyDotfilesLink(path)
+		if statErr == nil && info.Mode()&os.ModeSymlink != 0 && !legacy {
+			fmt.Printf("%s: unrelated symlink preserved: %s\n", target, path)
+			failed = true
+			continue
+		}
+		if statErr == nil && info.IsDir() {
+			fmt.Printf("%s: path is a directory: %s\n", target, path)
+			failed = true
+			continue
+		}
+		content := ""
+		if statErr == nil && !legacy {
+			data, readErr := os.ReadFile(path)
+			if readErr != nil {
+				fmt.Println(readErr)
+				failed = true
+				continue
+			}
+			content = string(data)
+		}
+		if action == "status" {
+			_, _, state := rulesBlockState(content)
+			if legacy {
+				state = "legacy dotfiles link"
+			}
+			fmt.Printf("%s: %s (%s)\n", target, state, path)
+			continue
+		}
+		block := ""
+		if action == "install" {
+			block = rulesBlock(target, core)
+		}
+		updated, updateErr := replaceRulesBlock(content, block)
+		if updateErr != nil {
+			fmt.Printf("%s: %v\n", target, updateErr)
+			failed = true
+			continue
+		}
+		if action == "remove" && updated == content {
+			continue
+		}
+		if action == "remove" && strings.TrimSpace(updated) == "" {
+			if err := os.Remove(path); err != nil {
+				fmt.Println(err)
+				failed = true
+			}
+			continue
+		}
+		if updated == content && !legacy {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			fmt.Println(err)
+			failed = true
+			continue
+		}
+		if err := writeFileAtomic(path, []byte(updated), 0o644); err != nil {
+			fmt.Println(err)
+			failed = true
+			continue
+		}
+		fmt.Printf("%s: %s %s\n", target, action, path)
+	}
+	if failed {
+		return 1
+	}
+	if action == "remove" {
+		if err := removeRulesFiles(dir); err != nil {
+			fmt.Println(err)
+			return 1
+		}
+	}
+	if action == "install" {
+		fmt.Println("Start a new Claude Code or Codex session to load the rules.")
+	}
+	return 0
+}
+
+func rulesFileNames() ([]string, error) {
+	var names []string
+	err := fs.WalkDir(userRulesFiles, "userrules/files", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			names = append(names, strings.TrimPrefix(path, "userrules/files/"))
+		}
+		return nil
+	})
+	return names, err
+}
+
+func installRulesFiles(dir string) error {
+	names, err := rulesFileNames()
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		path := filepath.Join(dir, name)
+		if data, err := os.ReadFile(path); err == nil {
+			if !managedRulesFile(data) {
+				return fmt.Errorf("unmanaged or edited file preserved: %s", path)
+			}
+			if compareUserSkillVersion(installedRulesVersion(data)) > 0 {
+				return fmt.Errorf("newer user rules preserved: %s", path)
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	for _, name := range names {
+		data, err := userRulesFiles.ReadFile("userrules/files/" + name)
+		if err != nil {
+			return err
+		}
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		content := fmt.Sprintf("%s%s checksum=%x -->\n%s", rulesFileMarker, normalizeVersion(resolveVersion()), sha256.Sum256(data), data)
+		if existing, err := os.ReadFile(path); err == nil && string(existing) == content {
+			continue
+		}
+		if err := writeFileAtomic(path, []byte(content), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func removeRulesFiles(dir string) error {
+	names, err := rulesFileNames()
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		path := filepath.Join(dir, name)
+		data, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !managedRulesFile(data) {
+			fmt.Printf("preserved edited or unmanaged user rules file: %s\n", path)
+			continue
+		}
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+	}
+	_ = os.Remove(filepath.Join(dir, "sdlc"))
+	_ = os.Remove(dir)
+	return nil
+}
