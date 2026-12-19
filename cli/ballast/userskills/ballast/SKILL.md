@@ -41,7 +41,7 @@ A health check normally ends with workflow 4: every finding where the *rule* was
 
 ## Ground rules
 
-- Run every command from the repository root (`git rev-parse --show-toplevel`).
+- Use the Git top level when the project is a Git repository; otherwise use the directory with the project's language or build marker. Do not write into an arbitrary nested module.
 - Before writing files, branch off the default branch if you are on it (`issue-<n>-<slug>` or a short kebab-case name). Preserve uncommitted work.
 - `.rulesrc.json` and the generated `.claude/`, `.codex/`, `.cursor/`, `.gemini/`, `.opencode/` rule and skill files are committed. `.ballast/` is local tool state: never commit it, and make sure `.gitignore` lists it.
 - Never hand-edit Ballast-generated rule or skill files. Change `.rulesrc.json` or the install flags and regenerate; content problems go upstream through workflow 4.
@@ -67,25 +67,29 @@ ballast help | head -1   # must say "ballast installs AI agent rules ..."
 
 ### 1a. Detect, do not ask
 
-Inspect the repository and choose each install option. Ask the user only when the evidence is genuinely split, and then ask once for everything.
+Use the same inspect, plan, apply, audit sequence as MCP. Inspect the project root, language and build markers, existing agent directories and instructions, `.rulesrc.json`, security controls, and `git status --short` before choosing any flag. Show the proposed targets, narrow rules and skills, task system, deployment model, expected files, and any customized surfaces that a patch could touch. Ask only for material choices or approvals that the request and project policy do not already settle. A GitHub remote alone is not evidence of an issue tracker, deployment process, or reviewer.
 
 | Option | Flag | How to decide |
 | --- | --- | --- |
-| Targets | `--target` | The agent you are running in (Claude Code → `claude`, Codex → `codex`), plus any of `.claude/`, `.codex/`, `.cursor/`, `.gemini/`, `.opencode/` already in the repo. Default `claude,codex`. |
+| Targets | `--target` | The active agent and any existing supported agent surfaces actually used by the project. Do not add both Claude and Codex merely because both are supported. |
 | Languages | (auto) | Ballast detects TypeScript, Python, Go, Ansible, Terraform, Dart, and Docker per directory. Pass `--language` only to override a wrong detection. |
-| Agents | `--all` or `--agent` | Default `--all`; workflow 3 narrows it afterwards with evidence. Use `--agent` lists only when the user asks for specific rules. |
-| Task system | `--task-system` | `jira` if commit messages, branches, or PR titles carry `ABC-123` keys or docs link to Atlassian; `linear` for Linear links or `ENG-123`-style keys with Linear references; otherwise `github` for a GitHub remote. |
-| Deployment model | `--deployment-model` | `none` for libraries, CLIs, and SDKs; `kubernetes` for Helm charts, kustomize, or k8s manifests; `serverless` for `serverless.yml`, SAM, or Lambda-only IaC; `docker` for Compose-deployed services; `hosted` for Vercel, Netlify, Fly, Render, Heroku config; `server` for VM or bare-host deploys. |
-| Code reviewer | `--code-reviewer` | `copilot`, `bosun`, `none`, or `skill:<name>` for a repository-defined review skill. Omit it when there is no signal. |
+| Agents | `--agent` | Select the smallest useful set from actual project evidence. Consider `docs` for maintained documentation, `linting` and `testing` for detected language tooling, `testing-process` for runnable software, and `sdlc-tools` when its local tool policy fits. Do not default to `--all`. |
+| Skills | `--skill` | Include `ballast-audit` for managed state; consider `owasp-security-scan` for supported Go, Python, or TypeScript security review. Add other skills only for evidenced workflows. Do not default to `--all-skills`. |
+| Task system | `--task-system` | Preserve a saved choice. Use `jira`, `linear`, or `github` only when actual project artifacts or policy establish that tracker. A GitHub remote or generic issue-key shape alone is insufficient. Use `none` when no concrete tracker is evidenced, and retain unresolved follow-up until recorded in an approved durable project artifact. |
+| Deployment model | `--deployment-model` | Preserve a saved choice. Select a concrete model only from project deployment files or policy, and confirm ownership and promotion target separately. Use `none` to mean unconfigured when evidence is absent; it does not prove the project never deploys. |
+| Code reviewer | `--code-reviewer` | Preserve a saved choice. Set `copilot`, `bosun`, `none`, or `skill:<name>` only from explicit project policy. Omit the flag when there is no evidence; do not infer it from a GitHub remote or available tool. |
 
 ### 1b. Install
 
+For example, after inspecting a Go CLI with documentation and tests, running in Codex, with no configured tracker or deployment process:
+
 ```bash
-ballast install --target claude,codex --all \
-  --task-system github --deployment-model none --yes
+ballast install --target codex --agent docs,linting,testing \
+  --skill ballast-audit,owasp-security-scan \
+  --task-system none --deployment-model none --yes --patch
 ```
 
-`--yes` makes the run non-interactive; without the task-system and deployment-model flags a first install prompts for them. Every install adds the `ballast-audit` skill. Add other skills with `--skill <id>` (comma-separated) or `--all-skills`; run `ballast help` for the current list.
+This is an example selection, not a universal preset. Replace its targets, rules, skills, and concrete options with the reviewed plan. `--yes` makes the run non-interactive; the explicit `none` values avoid guessing while satisfying first-install prompts. Use `--patch` only after inspecting existing managed or customized surfaces; it preserves user-authored rule sections, while Ballast-managed skills are replaced. If a conflict or authorization boundary remains, stop before applying. `--all` and `--all-skills` are explicit automation options only when the user or project policy asks for every item.
 
 ### 1c. Verify
 
@@ -95,18 +99,18 @@ git status --short
 git check-ignore -q .ballast && echo ".ballast ignored"
 ```
 
-Confirm:
+Confirm the CLI result using the same post-apply inspect and audit questions as the MCP workflow:
 
 - `ballast doctor` reports no errors and the backend CLIs match the wrapper version.
-- `.rulesrc.json` lists the targets, agents, languages, task system, and deployment model you chose.
+- `.rulesrc.json` lists the targets, narrow agents and skills, languages, task system, and deployment model you chose; compare its diff with the plan and preserve unrelated custom configuration.
 - Rules exist under each target (for example `.claude/rules/`, `.codex/rules/`) and the manifest (`CLAUDE.md`, `AGENTS.md`) has the Ballast-managed sections.
 - `.ballast/` is ignored. If not, add it to `.gitignore`.
 
-Report what was installed, the options chosen and why, and offer to commit (`chore: install ballast rules`) and open a PR. Then offer workflow 3, since a fresh install usually surfaces gaps.
+Run the read-only `ballast-audit` skill when installed and check applicable repository tests. Report what was installed, the evidence for each choice, security gaps, unrun checks, and any partial or uncertain result. Commit or open a PR only when authorized.
 
 ## 2. Manage an existing installation
 
-Read `.rulesrc.json` first; it is the source of truth. Then use:
+Read `.rulesrc.json` first; it is the source of truth. Inspect current managed surfaces and custom content, plan the exact config change, apply only when authorized, then audit the diff and resulting artifacts. Preserve saved task system, deployment model, reviewer, agents, and skills unless the intended change explicitly updates them. Use:
 
 | Goal | Command |
 | --- | --- |

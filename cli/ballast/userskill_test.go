@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -51,6 +52,60 @@ func TestUserSkillInstallWritesClaudeAndCodexByDefault(t *testing.T) {
 		}
 		if !strings.Contains(output, path) {
 			t.Fatalf("expected output to name %s, got %q", path, output)
+		}
+	}
+}
+
+func TestUserSkillCLIFallbackMatchesNarrowMCPContract(t *testing.T) {
+	claudeDir, codexDir := setUserSkillHomes(t)
+	skill := renderUserSkill()
+	start := strings.Index(skill, "### 1b. Install")
+	if start < 0 {
+		t.Fatal("CLI fallback install section missing")
+	}
+	fence := strings.Index(skill[start:], "```bash\n")
+	if fence < 0 {
+		t.Fatal("CLI fallback command missing")
+	}
+	commandStart := start + fence + len("```bash\n")
+	commandEnd := strings.Index(skill[commandStart:], "\n```")
+	if commandEnd < 0 {
+		t.Fatal("CLI fallback command not terminated")
+	}
+	command := strings.ReplaceAll(skill[commandStart:commandStart+commandEnd], "\\\n", "")
+	fields := strings.Fields(command)
+	if len(fields) < 3 || fields[0] != "ballast" || fields[1] != "install" {
+		t.Fatalf("unexpected fallback command: %q", command)
+	}
+	args := fields[2:]
+	agents, allAgents, skills, allSkills := parseInstallSelection(args)
+	if allAgents || allSkills || !slices.Equal(agents, []string{"docs", "linting", "testing"}) || !slices.Equal(skills, []string{"ballast-audit", "owasp-security-scan"}) {
+		t.Fatalf("fallback installs an unreviewed selection: %v %v %v %v", agents, allAgents, skills, allSkills)
+	}
+	if !slices.Equal(findFlagValues(args, "--target", "-t"), []string{"codex"}) || !slices.Equal(findFlagValues(args, "--task-system", ""), []string{"none"}) || !slices.Equal(findFlagValues(args, "--deployment-model", ""), []string{"none"}) || !hasFlag(args, "--yes", "-y") || !hasFlag(args, "--patch", "-p") {
+		t.Fatalf("fallback options differ from MCP safe defaults: %v", args)
+	}
+	for _, old := range []string{"Default `--all`", "otherwise `github` for a GitHub remote", "Default `claude,codex`"} {
+		if strings.Contains(skill, old) {
+			t.Fatalf("obsolete fallback instruction remains: %s", old)
+		}
+	}
+	guide, err := os.ReadFile("../../docs/skills/ballast-user-skill.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, phrase := range []string{"taskSystem: none", "`--all` is an explicit opt-in", "inspect, plan, apply, audit"} {
+		if !strings.Contains(string(guide), phrase) {
+			t.Fatalf("fallback guide is missing %q", phrase)
+		}
+	}
+	if code := run([]string{"user-skill", "install"}); code != 0 {
+		t.Fatalf("install skill: %d", code)
+	}
+	for _, home := range []string{claudeDir, codexDir} {
+		installed, err := os.ReadFile(userSkillFile(home))
+		if err != nil || string(installed) != skill {
+			t.Fatalf("installed fallback differs from canonical source in %s: %v", home, err)
 		}
 	}
 }

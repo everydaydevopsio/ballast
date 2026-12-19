@@ -29,11 +29,11 @@ Is this repo following its ballast rules? Suggest fixes to ballast to make it be
 Upgrade ballast and add the cursor target.
 ```
 
-The skill routes each request to one of four workflows and uses `ballast_inspect` / `ballast_plan` before any repository change, `ballast_apply` for authorized changes, and `ballast_audit` afterward:
+The skill routes each request to one of four workflows. It prefers `ballast_inspect` / `ballast_plan` before any repository change, `ballast_apply` for authorized changes, and `ballast_audit` afterward. When MCP is unavailable, its CLI fallback follows the same inspect, plan, apply, audit sequence:
 
 ```mermaid
 flowchart LR
-  P[Preflight: ballast CLI present and current] --> I[1. Install]
+  P[Inspect repository and existing Ballast state] --> I[1. Plan a narrow install]
   P --> M[2. Manage]
   P --> H[3. Health check]
   I -->|offer| H
@@ -43,9 +43,9 @@ flowchart LR
   D --> S[Sanitized drafts, filed only on approval]
 ```
 
-1. **Install** detects targets, task system, deployment model, and code reviewer from the repository, then runs `ballast install ... --yes` and verifies with `ballast doctor`.
-2. **Manage** covers `doctor`, `upgrade --patch`, `--refresh-config`, and adding or removing targets, agents, skills, and languages, and checks `.rulesrc.json` was not silently rewritten.
-3. **Health check** checks the Ballast installation itself (version drift, hand-edited generated files, `ballast-audit` when installed, without its user-skill install step), then checks the repository against the requirements in each installed rule. Every requirement is marked **pass**, **fail**, **rule mismatch**, or **n/a**.
+1. **Install** selects the active target and narrow rules and skills from actual repository evidence. A GitHub remote alone does not select GitHub Issues; absent concrete tracker evidence, use `taskSystem: none`. Preserve saved deployment and reviewer choices and leave them unconfigured when there is no project evidence. The CLI fallback uses explicit flags with `ballast install ... --yes --patch` only after reviewing existing surfaces, then verifies the config diff, generated files, security controls, and applicable tests. `--all` is an explicit opt-in, not the default.
+2. **Manage** covers `doctor`, `upgrade --patch`, `--refresh-config`, and adding or removing targets, agents, skills, and languages. It inspects and plans first, preserves customized config and files, then checks `.rulesrc.json` was not silently rewritten.
+3. **Health check** checks the Ballast installation itself (version drift, hand-edited generated files, and all read-only `ballast-audit` checks when installed), then checks the repository against the requirements in each installed rule. Every requirement is marked **pass**, **fail**, **rule mismatch**, or **n/a**. A configured rule is not proof of observed compliance.
 4. **Improve Ballast** turns rule mismatches and CLI errors into deduplicated, sanitized issue drafts for `everydaydevopsio/ballast`. Nothing is filed without your approval, and drafts never name private repositories or include proprietary code.
 
 ## Manage
