@@ -168,7 +168,7 @@ func ballastMCPTools() []map[string]any {
 		{"name": "ballast_status", "description": "Read local Ballast repository status without modifying it", "inputSchema": base, "annotations": map[string]any{"readOnlyHint": true}},
 		{"name": "ballast_audit", "description": "Run the read-only SDLC and security mapping audit; installed files are configuration evidence, not proof an agent complied", "inputSchema": base, "annotations": map[string]any{"readOnlyHint": true}},
 		{"name": "ballast_plan", "description": "Propose repository setup or upgrade based on current files; read-only", "inputSchema": base, "annotations": map[string]any{"readOnlyHint": true}},
-		{"name": "ballast_apply", "description": "Install, upgrade, or configure Ballast in the named repository using the existing CLI; requires confirmation and preserves unrelated content", "inputSchema": apply, "annotations": map[string]any{"readOnlyHint": false, "destructiveHint": true}},
+		{"name": "ballast_apply", "description": "Install, upgrade, or configure Ballast in the named repository using the existing CLI; requires confirmation, preserves unrelated content, and may invoke dependency installers", "inputSchema": apply, "annotations": map[string]any{"readOnlyHint": false, "destructiveHint": true}},
 	}
 }
 
