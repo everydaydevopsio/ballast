@@ -109,6 +109,32 @@ func TestUserRulesRejectsDriftedRegistryAndNewerBundle(t *testing.T) {
 	}
 }
 
+func TestUserRulesStatusIncludesSharedBundleIntegrity(t *testing.T) {
+	data, _, _ := rulesTestHomes(t)
+	if code := run([]string{"user-rules", "install"}); code != 0 {
+		t.Fatal(code)
+	}
+	core := filepath.Join(data, "ballast", "sdlc", "AGENTS.md")
+	original, err := os.ReadFile(core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(core); err != nil {
+		t.Fatal(err)
+	}
+	status := captureStdout(t, func() { _ = run([]string{"user-rules", "status"}) })
+	if strings.Contains(status, "claude: configured") || strings.Contains(status, "codex: configured") || !strings.Contains(status, "shared bundle missing") {
+		t.Fatal(status)
+	}
+	if err := os.WriteFile(core, append(original, []byte("edited")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	status = captureStdout(t, func() { _ = run([]string{"user-rules", "status"}) })
+	if strings.Contains(status, "claude: configured") || strings.Contains(status, "codex: configured") || !strings.Contains(status, "shared bundle drifted") {
+		t.Fatal(status)
+	}
+}
+
 func TestUserRulesRemovalRetainsCodexOverrideReference(t *testing.T) {
 	data, _, codex := rulesTestHomes(t)
 	if code := run([]string{"user-rules", "install"}); code != 0 {

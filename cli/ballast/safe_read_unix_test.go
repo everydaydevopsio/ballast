@@ -76,3 +76,26 @@ func TestAuditRejectsFIFORuleSurface(t *testing.T) {
 		t.Fatal(output)
 	}
 }
+
+func TestAuditMarksUnreadableProjectManifestInaccessible(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read mode-000 files")
+	}
+	_, _, _ = rulesTestHomes(t)
+	project := t.TempDir()
+	t.Chdir(project)
+	if err := os.WriteFile(".rulesrc.json", []byte(`{"targets":["codex"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("AGENTS.md", []byte("project guidance\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod("AGENTS.md", 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(project, "AGENTS.md"), 0o600) })
+	output := captureStdout(t, func() { _ = run([]string{"user-rules", "audit"}) })
+	if !strings.Contains(output, "project codex guidance: inaccessible") || strings.Contains(output, "project codex guidance: configured") {
+		t.Fatal(output)
+	}
+}

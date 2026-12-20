@@ -238,7 +238,10 @@ func ensureSetupMCP(target, cli, executable string) (string, error) {
 		args = append(args, "--scope", "user")
 	}
 	args = append(args, "ballast", "--", executable, "mcp", "serve")
-	command := exec.CommandContext(ctx, cli, args...)
+	command, err := providerCommand(ctx, cli, args...)
+	if err != nil {
+		return "failed", err
+	}
 	if target == "codex" {
 		neutral, cleanup, err := neutralProviderDir()
 		if err != nil {
@@ -293,7 +296,10 @@ func setupMCPState(target, cli, executable string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, cli, "mcp", "list", "--json")
+	command, err := providerCommand(ctx, cli, "mcp", "list", "--json")
+	if err != nil {
+		return "unknown", err
+	}
 	neutral, cleanup, err := neutralProviderDir()
 	if err != nil {
 		return "unknown", err

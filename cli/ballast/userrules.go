@@ -499,6 +499,12 @@ func runUserRulesForTargets(args, targets []string) int {
 			_, _, state := rulesBlockState(content)
 			if legacy {
 				state = "legacy dotfiles link"
+			} else if state == "configured" {
+				if bundleState := userRulesBundleState(dir); bundleState != "configured" {
+					state = "unknown (shared bundle " + bundleState + ")"
+				} else if !strings.Contains(content, rulesBlock(target, core)) {
+					state = "drifted"
+				}
 			}
 			fmt.Printf("%s: %s (%s)\n", target, state, path)
 			continue

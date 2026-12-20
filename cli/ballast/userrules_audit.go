@@ -148,6 +148,10 @@ func auditUserRules(dir string) int {
 			}
 		case !info.Mode().IsRegular():
 			state = "inaccessible"
+		default:
+			if _, err := readProjectFile(path, 1024*1024); err != nil {
+				state = "inaccessible"
+			}
 		}
 		rel, _ := filepath.Rel(cwd, path)
 		fmt.Printf("project %s guidance: %s (%s)\n", target, state, rel)
