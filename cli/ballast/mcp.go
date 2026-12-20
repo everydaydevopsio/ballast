@@ -303,6 +303,7 @@ func callBallastMCPContext(ctx context.Context, name string, args mcpToolArgs) (
 		}
 		summary["suggestedSkills"] = skills
 		summary["suggestedTaskSystem"] = "none (until a project tracker is evidenced)"
+		summary["securityFollowup"] = "After apply, audit all security topics and record evidence-backed project controls or non-applicability in project-owned guidance such as SECURITY.md. Preserve custom content; report unresolved gaps."
 		if config == nil {
 			summary["suggestedAction"] = "install"
 			summary["decision"] = "Select the intended agent targets and review existing project files before applying."
@@ -437,7 +438,7 @@ func callBallastMCPContext(ctx context.Context, name string, args mcpToolArgs) (
 				summary[target+"Surface"] = "present"
 			}
 		}
-		summary["verification"] = "Command completed; inspect and audit the resulting repository. Provider behavior and CI remain unverified."
+		summary["verification"] = "Command completed; inspect and audit the resulting repository. Map security topics to project controls or evidence-backed non-applicability; gaps, provider behavior, and CI remain unverified."
 	}
 	data, err := json.Marshal(summary)
 	return string(data), err

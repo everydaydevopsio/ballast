@@ -90,11 +90,16 @@ func TestUserSkillCLIFallbackMatchesNarrowMCPContract(t *testing.T) {
 			t.Fatalf("obsolete fallback instruction remains: %s", old)
 		}
 	}
+	for _, phrase := range []string{"project-owned `SECURITY.md`", "evidence-backed", "project security controls incomplete", "Do not call an installation fully verified"} {
+		if !strings.Contains(skill, phrase) {
+			t.Fatalf("installed skill omits security completion boundary %q", phrase)
+		}
+	}
 	guide, err := os.ReadFile("../../docs/skills/ballast-user-skill.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, phrase := range []string{"taskSystem: none", "`--all` is an explicit opt-in", "inspect, plan, apply, audit"} {
+	for _, phrase := range []string{"taskSystem: none", "`--all` is an explicit opt-in", "inspect, plan, apply, audit", "partial security audit remains an open gap"} {
 		if !strings.Contains(string(guide), phrase) {
 			t.Fatalf("fallback guide is missing %q", phrase)
 		}

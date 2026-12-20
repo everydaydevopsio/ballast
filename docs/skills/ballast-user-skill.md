@@ -31,6 +31,8 @@ Upgrade ballast and add the cursor target.
 
 The skill routes each request to one of four workflows. It prefers `ballast_inspect` / `ballast_plan` before any repository change, `ballast_apply` for authorized changes, and `ballast_audit` afterward. When MCP is unavailable, its CLI fallback follows the same inspect, plan, apply, audit sequence:
 
+Repository setup also assesses each portable security topic against actual project evidence. An authorized agent can add or update project-owned `SECURITY.md` with concise, concrete controls and justified non-applicability, while preserving custom text. A partial security audit remains an open gap; a configured Ballast rule is not proof that project controls or tests passed. If file editing is unavailable or a material choice is unknown, the agent reports the exact gap instead of claiming a fully verified installation.
+
 ```mermaid
 flowchart LR
   P[Inspect repository and existing Ballast state] --> I[1. Plan a narrow install]

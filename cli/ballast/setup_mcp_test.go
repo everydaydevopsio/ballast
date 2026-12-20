@@ -733,7 +733,7 @@ func TestMCPStatusPlanAndInvalidConfigurationRemainReadOnly(t *testing.T) {
 		t.Fatalf("generic status: %v %s", err, status)
 	}
 	plan, err := callBallastMCP("ballast_plan", mcpToolArgs{Root: project})
-	if err != nil || !strings.Contains(plan, `"suggestedAction":"install"`) || !strings.Contains(plan, "ballast-audit") {
+	if err != nil || !strings.Contains(plan, `"suggestedAction":"install"`) || !strings.Contains(plan, "ballast-audit") || !strings.Contains(plan, "securityFollowup") {
 		t.Fatalf("generic plan: %v %s", err, plan)
 	}
 	if _, err := callBallastMCP("ballast_apply", mcpToolArgs{Root: project, Action: "install", Confirm: true}); err == nil || !strings.Contains(err.Error(), "select at least one") {
