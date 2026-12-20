@@ -18,7 +18,7 @@ func TestProviderCommandWindowsBatchLaunchWithSpaces(t *testing.T) {
 	launcher := filepath.Join(dir, "ballast candidate.exe")
 	for _, ext := range []string{".cmd", ".bat"} {
 		path := filepath.Join(dir, "claude agent"+ext)
-		if err := os.WriteFile(path, []byte("@echo off\r\necho %~7\r\n"), 0o600); err != nil {
+		if err := os.WriteFile(path, []byte("@echo off\r\necho [1:%~1][2:%~2][3:%~3][4:%~4][5:%~5][6:%~6][7:%~7][8:%~8]\r\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		command, err := providerCommand(context.Background(), path, "mcp", "add", "--scope", "user", "ballast", "--", launcher, "mcp", "serve")
