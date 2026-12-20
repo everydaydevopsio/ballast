@@ -612,6 +612,22 @@ func TestUserRulesAuditRejectsDanglingRuleLink(t *testing.T) {
 	}
 }
 
+func TestUserRulesAuditMapsPluralTrustBoundaries(t *testing.T) {
+	_, _, _ = rulesTestHomes(t)
+	project := t.TempDir()
+	t.Chdir(project)
+	if err := os.WriteFile("SECURITY.md", []byte("## Trust boundaries and input\nNo external input in this local fixture.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output := captureStdout(t, func() { _ = run([]string{"user-rules", "audit"}) })
+	if !strings.Contains(output, "project security trust boundaries and input: guidance found (SECURITY.md)") {
+		t.Fatal(output)
+	}
+	if !strings.Contains(output, "concrete control unknown") || !strings.Contains(output, "observed-compliance: unknown") {
+		t.Fatal("static guidance was incorrectly treated as observed control effectiveness")
+	}
+}
+
 func TestUserRulesAuditUsesConfiguredProjectTargets(t *testing.T) {
 	_, _, _ = rulesTestHomes(t)
 	project := t.TempDir()

@@ -229,7 +229,7 @@ func auditProjectSecurity(cwd string, ballastConfigured bool, targets []string) 
 		terms []string
 	}{
 		{"risk and threat model", []string{"threat", "risk assessment"}},
-		{"trust boundaries and input", []string{"trust boundary", "input validat"}},
+		{"trust boundaries and input", []string{"trust boundary", "trust boundaries", "input validat"}},
 		{"authentication and authorization", []string{"authentication", "authorization", "authn", "authz"}},
 		{"least privilege and secrets", []string{"least privilege", "secret"}},
 		{"supply chain and provenance", []string{"provenance", "supply chain", "dependency scan", "sbom"}},

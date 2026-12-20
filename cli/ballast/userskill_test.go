@@ -90,7 +90,7 @@ func TestUserSkillCLIFallbackMatchesNarrowMCPContract(t *testing.T) {
 			t.Fatalf("obsolete fallback instruction remains: %s", old)
 		}
 	}
-	for _, phrase := range []string{"project-owned `SECURITY.md`", "evidence-backed", "project security controls incomplete", "Do not call an installation fully verified"} {
+	for _, phrase := range []string{"project-owned `SECURITY.md`", "evidence-backed", "project security controls incomplete", "Do not call an installation fully verified", "Do not write \"passes\" or equivalent for an unrun check"} {
 		if !strings.Contains(skill, phrase) {
 			t.Fatalf("installed skill omits security completion boundary %q", phrase)
 		}
