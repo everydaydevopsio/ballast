@@ -28,6 +28,20 @@ func TestMain(m *testing.M) {
 		_ = os.WriteFile(os.Getenv("BALLAST_MCP_TEST_MARKER"), []byte("survived"), 0o600)
 		os.Exit(0)
 	}
+	if os.Getenv("BALLAST_MCP_TEST_EARLY_PARENT") == "1" {
+		child := exec.Command(os.Args[0], "mcp", "grandchild")
+		child.Env = append(os.Environ(), "BALLAST_MCP_TEST_EARLY_PARENT=0", "BALLAST_MCP_TEST_GRANDCHILD=1")
+		sink, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+		if err != nil {
+			os.Exit(2)
+		}
+		child.Stdout, child.Stderr = sink, sink
+		if err := child.Start(); err != nil {
+			os.Exit(2)
+		}
+		_ = sink.Close()
+		os.Exit(0)
+	}
 	if os.Getenv("BALLAST_MCP_TEST_CHILD") == "1" {
 		if marker := os.Getenv("BALLAST_MCP_TEST_STARTED"); marker != "" {
 			_ = os.WriteFile(marker, []byte("started"), 0o600)
@@ -145,6 +159,23 @@ func TestMCPTimeoutStopsChildInstaller(t *testing.T) {
 	time.Sleep(550 * time.Millisecond)
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("grandchild continued after timeout: %v", err)
+	}
+}
+
+func TestMCPParentExitStopsBackgroundInstaller(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Setenv("PATH", t.TempDir())
+	}
+	root := t.TempDir()
+	marker := filepath.Join(root, "survived")
+	t.Setenv("BALLAST_MCP_TEST_EARLY_PARENT", "1")
+	t.Setenv("BALLAST_MCP_TEST_MARKER", marker)
+	if _, err := executeMCPCLI(root, "version"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(600 * time.Millisecond)
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("background installer wrote after parent exited: %v", err)
 	}
 }
 

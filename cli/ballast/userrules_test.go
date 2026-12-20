@@ -593,6 +593,25 @@ func TestUserRulesAuditClassifiesInvalidProjectControls(t *testing.T) {
 	}
 }
 
+func TestUserRulesAuditRejectsDanglingRuleLink(t *testing.T) {
+	_, _, _ = rulesTestHomes(t)
+	project := t.TempDir()
+	t.Chdir(project)
+	if err := os.WriteFile(".rulesrc.json", []byte(`{"targets":["cursor"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(".cursor", "rules"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing.mdc", filepath.Join(".cursor", "rules", "security.mdc")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	output := captureStdout(t, func() { _ = run([]string{"user-rules", "audit"}) })
+	if !strings.Contains(output, "project cursor guidance: inaccessible") || strings.Contains(output, "project cursor guidance: configured") {
+		t.Fatal(output)
+	}
+}
+
 func TestUserRulesAuditUsesConfiguredProjectTargets(t *testing.T) {
 	_, _, _ = rulesTestHomes(t)
 	project := t.TempDir()

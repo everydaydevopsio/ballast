@@ -172,6 +172,9 @@ func hasProjectRule(root, target string) (bool, error) {
 			return nil
 		}
 		if strings.HasSuffix(path, targetRuleExtension(target)) {
+			if _, err := readProjectFile(path, 1024*1024); err != nil {
+				return fmt.Errorf("unreadable project rule: %w", err)
+			}
 			found = true
 		}
 		return nil

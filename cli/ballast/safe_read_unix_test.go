@@ -57,3 +57,22 @@ func TestAuditRejectsLinkedDeviceAndFIFOEvidence(t *testing.T) {
 		t.Fatal(output)
 	}
 }
+
+func TestAuditRejectsFIFORuleSurface(t *testing.T) {
+	_, _, _ = rulesTestHomes(t)
+	project := t.TempDir()
+	t.Chdir(project)
+	if err := os.WriteFile(".rulesrc.json", []byte(`{"targets":["cursor"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(".cursor", "rules"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(".cursor", "rules", "security.mdc"), 0o600); err != nil {
+		t.Skipf("FIFO unavailable: %v", err)
+	}
+	output := captureStdout(t, func() { _ = run([]string{"user-rules", "audit"}) })
+	if !strings.Contains(output, "project cursor guidance: inaccessible") || strings.Contains(output, "project cursor guidance: configured") {
+		t.Fatal(output)
+	}
+}

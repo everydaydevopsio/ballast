@@ -617,10 +617,29 @@ func executeMCPCLIContext(parent context.Context, root string, args ...string) (
 	command.Dir = root
 	command.WaitDelay = 5 * time.Second
 	output := boundedMCPOutput{limit: 32 * 1024}
-	command.Stdout = &output
-	command.Stderr = &output
-	if err := runMCPProcess(command); err != nil {
-		return "", fmt.Errorf("Ballast %s failed (%v); run the same CLI command locally for details; no tool output was shared", args[0], err)
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return "", err
+	}
+	defer reader.Close()
+	command.Stdout, command.Stderr = writer, writer
+	drained := make(chan error, 1)
+	go func() { _, copyErr := io.Copy(&output, reader); drained <- copyErr }()
+	runErr := runMCPProcess(command)
+	_ = writer.Close()
+	select {
+	case drainErr := <-drained:
+		if drainErr != nil && runErr == nil {
+			runErr = drainErr
+		}
+	case <-time.After(5 * time.Second):
+		_ = reader.Close()
+		if runErr == nil {
+			runErr = errors.New("installer output did not close after process termination")
+		}
+	}
+	if runErr != nil {
+		return "", fmt.Errorf("Ballast %s failed (%v); run the same CLI command locally for details; no tool output was shared", args[0], runErr)
 	}
 	text := output.String()
 	if output.truncated {
