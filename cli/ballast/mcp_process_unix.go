@@ -7,8 +7,10 @@ import (
 	"syscall"
 )
 
-func prepareMCPProcess(command *exec.Cmd) {
+func runMCPProcess(command *exec.Cmd) error {
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	command.Cancel = func() error { return stopMCPProcessTree(command) }
+	return command.Run()
 }
 
 func stopMCPProcessTree(command *exec.Cmd) error {

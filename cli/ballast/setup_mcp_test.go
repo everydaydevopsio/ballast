@@ -49,7 +49,8 @@ func TestMain(m *testing.M) {
 
 func TestMCPCancellationStopsInFlightApply(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("child process test uses Unix process groups")
+		// The Windows Job Object implementation must work without taskkill.
+		t.Setenv("PATH", t.TempDir())
 	}
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
@@ -125,7 +126,7 @@ func TestMCPCancellationStopsInFlightApply(t *testing.T) {
 
 func TestMCPTimeoutStopsChildInstaller(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("process group check uses Unix semantics")
+		t.Setenv("PATH", t.TempDir())
 	}
 	root := t.TempDir()
 	marker := filepath.Join(root, "survived")

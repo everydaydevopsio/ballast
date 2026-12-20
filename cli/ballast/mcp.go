@@ -615,13 +615,11 @@ func executeMCPCLIContext(parent context.Context, root string, args ...string) (
 	defer cancel()
 	command := exec.CommandContext(ctx, executable, args...)
 	command.Dir = root
-	prepareMCPProcess(command)
-	command.Cancel = func() error { return stopMCPProcessTree(command) }
 	command.WaitDelay = 5 * time.Second
 	output := boundedMCPOutput{limit: 32 * 1024}
 	command.Stdout = &output
 	command.Stderr = &output
-	if err := command.Run(); err != nil {
+	if err := runMCPProcess(command); err != nil {
 		return "", fmt.Errorf("Ballast %s failed (%v); run the same CLI command locally for details; no tool output was shared", args[0], err)
 	}
 	text := output.String()

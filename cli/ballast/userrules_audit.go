@@ -92,7 +92,7 @@ func auditUserRules(dir string) int {
 		return 0
 	}
 	configPath := filepath.Join(cwd, ".rulesrc.json")
-	configData, err := os.ReadFile(configPath)
+	configData, err := readProjectFile(configPath, 1024*1024)
 	if errors.Is(err, os.ErrNotExist) {
 		fmt.Println("project: generic (no Ballast project config)")
 		auditProjectSecurity(cwd, false, nil)
@@ -211,11 +211,7 @@ func auditProjectSecurity(cwd string, ballastConfigured bool, targets []string) 
 	type evidence struct{ path, content string }
 	var sources []evidence
 	for _, path := range paths {
-		info, err := os.Stat(filepath.Join(cwd, path))
-		if err != nil || info.Size() > 1<<20 {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(cwd, path))
+		data, err := readProjectFile(filepath.Join(cwd, path), 1024*1024)
 		if err != nil {
 			continue
 		}

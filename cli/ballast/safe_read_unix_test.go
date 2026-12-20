@@ -32,3 +32,28 @@ func TestMCPRejectsDeviceAndFIFOConfigWithoutOpening(t *testing.T) {
 		t.Fatalf("FIFO config should be rejected: %v", err)
 	}
 }
+
+func TestAuditRejectsLinkedDeviceAndFIFOEvidence(t *testing.T) {
+	_, _, _ = rulesTestHomes(t)
+	project := t.TempDir()
+	t.Chdir(project)
+	config := filepath.Join(project, ".rulesrc.json")
+	if err := os.Symlink("/dev/zero", config); err != nil {
+		t.Fatal(err)
+	}
+	output := captureStdout(t, func() { _ = run([]string{"user-rules", "audit"}) })
+	if !strings.Contains(output, "project: inaccessible") || !strings.Contains(output, "not a regular") {
+		t.Fatal(output)
+	}
+	if err := os.Remove(config); err != nil {
+		t.Fatal(err)
+	}
+	security := filepath.Join(project, "SECURITY.md")
+	if err := syscall.Mkfifo(security, 0o600); err != nil {
+		t.Skipf("FIFO unavailable: %v", err)
+	}
+	output = captureStdout(t, func() { _ = run([]string{"user-rules", "audit"}) })
+	if !strings.Contains(output, "project security mapping: unknown") || strings.Contains(output, "guidance found (SECURITY.md)") {
+		t.Fatal(output)
+	}
+}

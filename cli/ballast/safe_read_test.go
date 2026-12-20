@@ -45,3 +45,28 @@ func TestDiscoveryIgnoresOversizedPubspecAndGitmodules(t *testing.T) {
 		t.Fatalf("oversized Git metadata was parsed: %v", got)
 	}
 }
+
+func TestAuditBoundsProjectConfigAndSecurityEvidence(t *testing.T) {
+	_, _, _ = rulesTestHomes(t)
+	project := t.TempDir()
+	t.Chdir(project)
+	config := filepath.Join(project, ".rulesrc.json")
+	if err := os.WriteFile(config, []byte(strings.Repeat(" ", 1024*1024+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output := captureStdout(t, func() { _ = run([]string{"user-rules", "audit"}) })
+	if !strings.Contains(output, "project: inaccessible") || !strings.Contains(output, "exceeds") {
+		t.Fatal(output)
+	}
+	if err := os.Remove(config); err != nil {
+		t.Fatal(err)
+	}
+	security := filepath.Join(project, "SECURITY.md")
+	if err := os.WriteFile(security, []byte("threat model\n"+strings.Repeat(" ", 1024*1024)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output = captureStdout(t, func() { _ = run([]string{"user-rules", "audit"}) })
+	if !strings.Contains(output, "project: generic") || !strings.Contains(output, "project security mapping: unknown") || strings.Contains(output, "guidance found (SECURITY.md)") {
+		t.Fatal(output)
+	}
+}
