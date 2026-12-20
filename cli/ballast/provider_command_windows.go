@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/windows"
 )
@@ -34,6 +35,11 @@ func providerCommand(ctx context.Context, cli string, args ...string) (*exec.Cmd
 	if err != nil {
 		return nil, fmt.Errorf("locate Windows command interpreter: %w", err)
 	}
+	interpreter := filepath.Join(systemDir, "cmd.exe")
 	line := `"` + strings.Join(parts, " ") + `"`
-	return exec.CommandContext(ctx, filepath.Join(systemDir, "cmd.exe"), "/d", "/s", "/c", line), nil
+	command := exec.CommandContext(ctx, interpreter)
+	// Go escapes quotes in arguments for CreateProcess. cmd.exe needs the
+	// /s /c payload verbatim so it can strip just the outer quote pair.
+	command.SysProcAttr = &syscall.SysProcAttr{CmdLine: `"` + interpreter + `" /d /s /c ` + line}
+	return command, nil
 }
