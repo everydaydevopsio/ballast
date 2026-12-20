@@ -40,6 +40,75 @@ func TestUserRulesRejectRelativeProviderOverrideWithoutWriting(t *testing.T) {
 	}
 }
 
+func TestUserRulesReferenceIntegrityAndVersionPolicy(t *testing.T) {
+	_, _, _ = rulesTestHomes(t)
+	core := filepath.Join(t.TempDir(), "core rules.md")
+	block := rulesBlock("claude", core)
+	if _, _, state := rulesBlockState(block); state != "configured" {
+		t.Fatal(state)
+	}
+	for _, test := range []struct {
+		name, content, want string
+	}{
+		{"duplicate marker", block + "\n" + block, "drifted"},
+		{"edited import", strings.Replace(block, "@"+claudeImportPath(core, runtime.GOOS == "windows"), "@/unrelated", 1), "drifted"},
+		{"newer version", strings.Replace(block, "version=9.9.9", "version=10.0.0", 1), "newer"},
+		{"older version", strings.Replace(block, "version=9.9.9", "version=9.9.8", 1), "outdated"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, _, state := rulesBlockState(test.content)
+			if state != test.want {
+				t.Fatalf("state = %s, want %s", state, test.want)
+			}
+			updated, err := replaceRulesBlock(test.content, block)
+			if test.want == "newer" || test.want == "drifted" {
+				if err == nil {
+					t.Fatal("edited or newer reference was overwritten")
+				}
+			} else if err != nil || updated != block {
+				t.Fatalf("old reference did not upgrade: %v", err)
+			}
+		})
+	}
+}
+
+func TestUserRulesRejectsDriftedRegistryAndNewerBundle(t *testing.T) {
+	data, _, _ := rulesTestHomes(t)
+	if code := run([]string{"user-rules", "install"}); code != 0 {
+		t.Fatal(code)
+	}
+	dir := filepath.Join(data, "ballast", "sdlc")
+	registry := filepath.Join(dir, rulesReferencesName)
+	original, err := os.ReadFile(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(registry, append(original, []byte("edited")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := run([]string{"user-rules", "install"}); code == 0 {
+		t.Fatal("drifted reference registry was overwritten")
+	}
+	if err := os.WriteFile(registry, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	core := filepath.Join(dir, "AGENTS.md")
+	content, err := os.ReadFile(core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := strings.Replace(string(content), "version=9.9.9", "version=10.0.0", 1)
+	if err := os.WriteFile(core, []byte(newer), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := run([]string{"user-rules", "install"}); code == 0 {
+		t.Fatal("newer shared rules were downgraded")
+	}
+	if got, err := os.ReadFile(core); err != nil || string(got) != newer {
+		t.Fatalf("newer rules changed: %v", err)
+	}
+}
+
 func TestUserRulesRemovalRetainsCodexOverrideReference(t *testing.T) {
 	data, _, codex := rulesTestHomes(t)
 	if code := run([]string{"user-rules", "install"}); code != 0 {
@@ -482,6 +551,46 @@ func TestUserRulesAuditGenericAndProjectGaps(t *testing.T) {
 	_ = data
 	_ = claude
 	_ = codex
+}
+
+func TestUserRulesAuditClassifiesInvalidProjectControls(t *testing.T) {
+	_, _, _ = rulesTestHomes(t)
+	project := t.TempDir()
+	t.Chdir(project)
+	for _, test := range []struct {
+		config, want string
+	}{
+		{`{`, "project: drifted (.rulesrc.json:"},
+		{`{"targets":["unknown"]}`, "project targets: unknown (unsupported target"},
+		{`{"targets":["cursor"]}`, "project cursor guidance: missing"},
+	} {
+		if err := os.WriteFile(".rulesrc.json", []byte(test.config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		output := captureStdout(t, func() { _ = run([]string{"user-rules", "audit"}) })
+		if !strings.Contains(output, test.want) || !strings.Contains(output, "observed-compliance: unknown") {
+			t.Fatalf("audit did not classify %q: %s", test.config, output)
+		}
+	}
+	if err := os.WriteFile(".rulesrc.json", []byte(`{"targets":["cursor","codex"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(".cursor", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(".cursor", "rules"), []byte("custom"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(".codex", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir("AGENTS.md", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	output := captureStdout(t, func() { _ = run([]string{"user-rules", "audit"}) })
+	if !strings.Contains(output, "project cursor guidance: inaccessible") || !strings.Contains(output, "project codex guidance: inaccessible") {
+		t.Fatal(output)
+	}
 }
 
 func TestUserRulesAuditUsesConfiguredProjectTargets(t *testing.T) {

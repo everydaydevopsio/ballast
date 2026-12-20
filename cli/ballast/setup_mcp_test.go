@@ -159,6 +159,32 @@ func TestMCPSubprocessOutputIsBounded(t *testing.T) {
 	}
 }
 
+func TestSetupRejectsInvalidScopeAndUnavailableAgentsWithoutWriting(t *testing.T) {
+	data, claudeHome, codexHome := rulesTestHomes(t)
+	for _, args := range [][]string{
+		{"--target"},
+		{"--target", "unknown"},
+		{"--status", "--no-mcp"},
+		{"--unexpected"},
+	} {
+		if code := runSetup(args); code == 0 {
+			t.Fatalf("accepted invalid setup options: %v", args)
+		}
+	}
+	if status, noMCP, targets, err := parseSetupArgs([]string{"--target", "codex,claude,codex", "--no-mcp"}); err != nil || status || !noMCP || !slices.Equal(targets, []string{"codex", "claude"}) {
+		t.Fatalf("target selection was not narrow and stable: %v %v %v %v", status, noMCP, targets, err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if code := runSetup([]string{"--target", "claude,codex"}); code == 0 {
+		t.Fatal("setup succeeded without either agent")
+	}
+	for _, path := range []string{filepath.Join(data, "ballast", "sdlc"), claudeHome, codexHome} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("unavailable agent caused a write at %s: %v", path, err)
+		}
+	}
+}
+
 func TestSetupReportsDisabledCodexMCPWithoutReplacingIt(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake provider executable uses POSIX shell")
