@@ -25,8 +25,8 @@ func TestProviderCommandWindowsBatchLaunchWithSpaces(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		output, err := command.Output()
-		if err != nil || strings.TrimSpace(string(output)) != launcher {
+		output, err := command.CombinedOutput()
+		if err != nil || strings.TrimSpace(string(output)) != "[1:mcp][2:add][3:--scope][4:user][5:ballast][6:--][7:"+launcher+"][8:mcp]" {
 			t.Fatalf("%s lost the launcher argument with spaces: %q %v", ext, output, err)
 		}
 	}
