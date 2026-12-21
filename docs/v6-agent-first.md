@@ -8,6 +8,8 @@ MCP registration uses the absolute `ballast` launcher found on `PATH`, after ver
 
 From an existing repository, ask the agent to **"setup Ballast in my repo"**. The installed skill directs it to inspect and plan through Ballast MCP, decide from actual repo evidence, apply authorized local changes, then audit and summarize. Repository rules instantiate the portable standards with concrete commands, security controls, acceptance evidence, and policy. A project without `.rulesrc.json` remains a valid generic software project. No project rule is inferred from a user-level reference alone.
 
+Agent permissions still govern project writes. In a Codex workspace sandbox, MCP discovery and read-only tools can work while writes under the project's `.codex/` directory are denied. Ballast checks target write access before MCP apply, but a later backend write can still fail; inspect the resulting files before retrying. After authorization, use the provider's supported project write scope or the verified CLI install/upgrade command from the same repository. A CLI recovery success does not prove that MCP mutation worked, and provider rule loading requires a fresh session.
+
 | Command | Scope | Role in v6 |
 | --- | --- | --- |
 | `ballast setup`, `setup --status` | User | Bootstrap/update; inspect configuration |

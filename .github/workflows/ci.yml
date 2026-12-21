@@ -322,7 +322,7 @@ jobs:
 
       - name: Verify installer descendant termination without taskkill
         working-directory: cli/ballast
-        run: go test ./... -run 'TestMCPCancellationStopsInFlightApply|TestMCPTimeoutStopsChildInstaller|TestMCPParentExitStopsBackgroundInstaller|TestProviderCommandWindowsBatchLaunchWithSpaces' -count=1 -timeout 2m
+        run: go test ./... -run 'TestMCPCancellationStopsInFlightApply|TestMCPTimeoutStopsChildInstaller|TestMCPParentExitStopsBackgroundInstaller|TestProviderCommandWindowsBatchLaunchWithSpaces|TestMCPWriteCheckLeavesNoProbeInCustomProviderDirectory' -count=1 -timeout 2m
 
   cli-package:
     name: CLI build
