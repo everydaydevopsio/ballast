@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -17,6 +18,25 @@ import (
 	"testing"
 	"time"
 )
+
+func TestMCPCommandAcceptsOnlyStdioServe(t *testing.T) {
+	for _, args := range [][]string{nil, {"tools"}, {"serve", "extra"}} {
+		if code := runMCP(args); code == 0 {
+			t.Fatalf("accepted unsupported MCP command: %v", args)
+		}
+	}
+	empty, err := os.CreateTemp(t.TempDir(), "mcp-stdin-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer empty.Close()
+	previous := os.Stdin
+	os.Stdin = empty
+	defer func() { os.Stdin = previous }()
+	if code := runMCP([]string{"serve"}); code != 0 {
+		t.Fatalf("stdio server rejected an empty but valid stream: %d", code)
+	}
+}
 
 func TestMain(m *testing.M) {
 	if os.Getenv("BALLAST_MCP_TEST_NOISY") == "1" {
@@ -895,7 +915,7 @@ func TestMCPPlanInstallConfigureAndUpgradeContracts(t *testing.T) {
 	if _, err := callBallastMCP("ballast_apply", mcpToolArgs{Root: root, Action: "configure", Targets: []string{"claude"}, Confirm: true, AllowExisting: true}); err != nil {
 		t.Fatalf("configure: %v", err)
 	}
-	if !strings.Contains(calls[1], "--target claude") || !strings.Contains(calls[1], "--task-system none") {
+	if !strings.Contains(calls[1], "--target claude,codex") || !strings.Contains(calls[1], "--task-system none") {
 		t.Fatalf("configure options: %v", calls)
 	}
 	if _, err := callBallastMCP("ballast_apply", mcpToolArgs{Root: root, Action: "upgrade", Confirm: true}); err == nil {
@@ -924,6 +944,9 @@ func TestMCPConfigurePreservesSkillOnlyInstallAndRefreshesResult(t *testing.T) {
 	previous := mcpInvokeCLI
 	t.Cleanup(func() { mcpInvokeCLI = previous })
 	mcpInvokeCLI = func(_ string, args ...string) (string, error) {
+		if !slices.Contains(args, "claude,codex") {
+			t.Fatalf("configure dropped existing target: %v", args)
+		}
 		if slices.Contains(args, "--agent") {
 			t.Fatalf("skill-only configuration acquired rules: %v", args)
 		}
@@ -938,6 +961,38 @@ func TestMCPConfigurePreservesSkillOnlyInstallAndRefreshesResult(t *testing.T) {
 	result, err := callBallastMCP("ballast_apply", mcpToolArgs{Root: root, Action: "configure", Targets: []string{"claude"}, TaskSystem: "jira", Confirm: true, AllowExisting: true})
 	if err != nil || !strings.Contains(result, `"taskSystem":"jira"`) || !strings.Contains(result, `"projectVersion":"6.0.0"`) || !strings.Contains(result, `"targets":["codex","claude"]`) {
 		t.Fatalf("stale configure response: %v %s", err, result)
+	}
+}
+
+func TestMCPManagedUpgradeSurvivesDiscoveryLimit(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".rulesrc.json"), []byte(`{"targets":["codex"],"languages":["go"],"paths":{"go":["."]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 12 {
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("file-%02d.go", i)), []byte("package sample\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	previousLimit, previousInvoke := mcpDiscoveryLimit, mcpInvokeCLI
+	mcpDiscoveryLimit = 2
+	mcpInvokeCLI = func(_ string, args ...string) (string, error) {
+		if !slices.Equal(args, []string{"upgrade", "--patch"}) {
+			t.Fatalf("unexpected upgrade command: %v", args)
+		}
+		return "ok", nil
+	}
+	t.Cleanup(func() { mcpDiscoveryLimit, mcpInvokeCLI = previousLimit, previousInvoke })
+	plan, err := callBallastMCP("ballast_plan", mcpToolArgs{Root: root})
+	if err != nil || !strings.Contains(plan, `"discoveryIncomplete":true`) || !strings.Contains(plan, "Review the saved configuration") {
+		t.Fatalf("bounded plan did not disclose incomplete discovery: %v %s", err, plan)
+	}
+	result, err := callBallastMCP("ballast_apply", mcpToolArgs{Root: root, Action: "upgrade", Confirm: true, AllowExisting: true})
+	if err != nil || !strings.Contains(result, `"applied":"upgrade"`) {
+		t.Fatalf("managed upgrade blocked by discovery limit: %v %s", err, result)
 	}
 }
 

@@ -26,6 +26,20 @@ func userSkillFile(base string) string {
 	return filepath.Join(base, "skills", userSkillName, "SKILL.md")
 }
 
+func TestUserSkillCRLFTemplatePassesIntegrityAfterInstall(t *testing.T) {
+	original := userSkillContent
+	userSkillContent = strings.ReplaceAll(original, "\n", "\r\n")
+	t.Cleanup(func() { userSkillContent = original })
+	path := filepath.Join(t.TempDir(), "SKILL.md")
+	if err := os.WriteFile(path, []byte(renderUserSkill()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := userSkillIntegrity(path)
+	if err != nil || state != "verified" {
+		t.Fatalf("CRLF source skill integrity = %q, %v", state, err)
+	}
+}
+
 func TestUserSkillInstallWritesClaudeAndCodexByDefault(t *testing.T) {
 	claudeDir, codexDir := setUserSkillHomes(t)
 

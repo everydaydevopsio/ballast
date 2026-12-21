@@ -239,6 +239,8 @@ func callBallastMCP(name string, args mcpToolArgs) (string, error) {
 	return callBallastMCPContext(nil, name, args)
 }
 
+var mcpDiscoveryLimit = 10000
+
 func callBallastMCPContext(ctx context.Context, name string, args mcpToolArgs) (string, error) {
 	if !slices.Contains([]string{"ballast_inspect", "ballast_status", "ballast_audit", "ballast_plan", "ballast_apply"}, name) {
 		return "", fmt.Errorf("unknown Ballast tool: %s", name)
@@ -274,9 +276,22 @@ func callBallastMCPContext(ctx context.Context, name string, args mcpToolArgs) (
 	if discoveryCtx == nil {
 		discoveryCtx = context.Background()
 	}
-	profiles, err := detectRepoProfilesWithConfigContext(discoveryCtx, root, config, 10000)
-	if err != nil {
-		return "", fmt.Errorf("cannot inspect repository: %w", err)
+	var profiles []repoProfile
+	if name == "ballast_apply" && args.Action == "upgrade" && config != nil {
+		// A managed upgrade uses the saved selection. A large repository must not
+		// lose its upgrade path merely because discovery reached its bound.
+		profiles = nil
+	} else {
+		profiles, err = detectRepoProfilesWithConfigContext(discoveryCtx, root, config, mcpDiscoveryLimit)
+		if err != nil {
+			if (name == "ballast_inspect" || name == "ballast_plan") && strings.Contains(err.Error(), "repository scan exceeds") {
+				summary["discoveryIncomplete"] = true
+				summary["discoveryError"] = err.Error()
+				profiles = nil
+			} else {
+				return "", fmt.Errorf("cannot inspect repository: %w", err)
+			}
+		}
 	}
 	if len(profiles) > 80 {
 		profiles = profiles[:80]
@@ -311,6 +326,9 @@ func callBallastMCPContext(ctx context.Context, name string, args mcpToolArgs) (
 			summary["suggestedAction"] = "upgrade"
 			summary["decision"] = "Review the configured targets, local changes, and generated skills before a patch upgrade."
 		}
+		if summary["discoveryIncomplete"] == true {
+			summary["decision"] = "Repository discovery reached its bound. Review the saved configuration and project files before selecting rules or applying changes."
+		}
 	}
 	if name == "ballast_apply" {
 		if !args.Confirm {
@@ -328,6 +346,13 @@ func callBallastMCPContext(ctx context.Context, name string, args mcpToolArgs) (
 		var command []string
 		switch args.Action {
 		case "install", "configure":
+			if args.Action == "configure" && config != nil {
+				for _, saved := range config.Targets {
+					if !slices.Contains(args.Targets, saved) {
+						args.Targets = append(args.Targets, saved)
+					}
+				}
+			}
 			if len(args.Targets) == 0 {
 				return "", errors.New("select at least one agent target")
 			}
@@ -660,7 +685,18 @@ func executeMCPCLIContext(parent context.Context, root string, args ...string) (
 	command := exec.CommandContext(ctx, executable, args...)
 	command.Dir = root
 	command.WaitDelay = 5 * time.Second
-	output := boundedMCPOutput{limit: 32 * 1024}
+	text, runErr := runContainedCommand(command, 32*1024)
+	if runErr != nil {
+		return "", fmt.Errorf("Ballast %s failed (%v); run the same CLI command locally for details; no tool output was shared", args[0], runErr)
+	}
+	return text, nil
+}
+
+// runContainedCommand bounds provider and installer output while containing
+// descendants on cancellation and after the parent exits.
+func runContainedCommand(command *exec.Cmd, limit int) (string, error) {
+	command.WaitDelay = 5 * time.Second
+	output := boundedMCPOutput{limit: limit}
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		return "", err
@@ -683,7 +719,7 @@ func executeMCPCLIContext(parent context.Context, root string, args ...string) (
 		}
 	}
 	if runErr != nil {
-		return "", fmt.Errorf("Ballast %s failed (%v); run the same CLI command locally for details; no tool output was shared", args[0], runErr)
+		return "", runErr
 	}
 	text := output.String()
 	if output.truncated {

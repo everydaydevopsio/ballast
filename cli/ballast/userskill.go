@@ -60,7 +60,8 @@ func userSkillPath(target string) (string, error) {
 }
 
 func renderUserSkill() string {
-	content := strings.Replace(userSkillContent, userSkillVersion, normalizeVersion(resolveVersion()), 1)
+	content := strings.ReplaceAll(userSkillContent, "\r\n", "\n")
+	content = strings.Replace(content, userSkillVersion, normalizeVersion(resolveVersion()), 1)
 	line := userSkillMarker + "version=" + normalizeVersion(resolveVersion()) + ": managed by `ballast user-skill`; review local edits before replacement -->"
 	return strings.Replace(content, line, strings.Replace(line, ": managed", fmt.Sprintf(" checksum=%x: managed", sha256.Sum256([]byte(strings.Replace(content, line, "", 1)))), 1), 1)
 }

@@ -30,7 +30,11 @@ func runMCPProcess(command *exec.Cmd) error {
 	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
 		return fmt.Errorf("configure installer job: %w", err)
 	}
-	command.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED}
+	if command.SysProcAttr == nil {
+		command.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	// Preserve providerCommand's CmdLine for .cmd/.bat launchers.
+	command.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
 	command.Cancel = func() error {
 		mu.Lock()
 		defer mu.Unlock()

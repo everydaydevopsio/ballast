@@ -251,9 +251,9 @@ func ensureSetupMCP(target, cli, executable string) (string, error) {
 		command.Dir = neutral
 	}
 	command.Env = append(os.Environ(), "DO_NOT_TRACK=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
-	output, err := command.CombinedOutput()
+	output, err := runContainedCommand(command, 32*1024)
 	if err != nil {
-		return "failed", fmt.Errorf("provider rejected local stdio registration: %w (%s)", err, strings.TrimSpace(string(output)))
+		return "failed", fmt.Errorf("provider rejected local stdio registration: %w (%s)", err, strings.TrimSpace(output))
 	}
 	state, err = setupMCPState(target, cli, executable)
 	if err != nil || state != "configured" {
@@ -307,7 +307,7 @@ func setupMCPState(target, cli, executable string) (string, error) {
 	defer cleanup()
 	command.Dir = neutral
 	command.Env = append(os.Environ(), "DO_NOT_TRACK=1")
-	output, err := command.Output()
+	output, err := runContainedCommand(command, 32*1024)
 	if err != nil {
 		return "unknown", err
 	}
@@ -320,7 +320,7 @@ func setupMCPState(target, cli, executable string) (string, error) {
 			Args    []string `json:"args"`
 		} `json:"transport"`
 	}
-	if err := json.Unmarshal(output, &servers); err != nil {
+	if err := json.Unmarshal([]byte(output), &servers); err != nil {
 		return "unknown", err
 	}
 	for _, server := range servers {
