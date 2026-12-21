@@ -205,6 +205,10 @@ func TestUserRulesFreshRepeatAndRemove(t *testing.T) {
 			t.Fatalf("managed content %s: %v", path, err)
 		}
 	}
+	coreContent, err := os.ReadFile(core)
+	if err != nil || !strings.Contains(string(coreContent), "<directory containing this AGENTS.md>/sdlc/<stage filename>") {
+		t.Fatalf("distributed core does not identify the stage file location: %v", err)
+	}
 	for _, path := range []string{claudeFile, codexFile} {
 		body, err := os.ReadFile(path)
 		if err != nil {

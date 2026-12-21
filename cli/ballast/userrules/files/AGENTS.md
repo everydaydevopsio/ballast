@@ -4,7 +4,7 @@ These are portable, technology-agnostic software development practices. They wor
 
 ## Find the stage, then load its file
 
-Work follows a software development lifecycle (SDLC). Before acting, decide which stage the task is in and read that stage's file from the `sdlc/` directory beside this file. Load a stage's file when the task enters that stage, not all at once. Name the stage when you start working in it. If a supporting file is unavailable, follow this core and the repository's instructions; do not block ordinary work on a missing tool or file.
+Work follows a software development lifecycle (SDLC). Before acting, decide which stage the task is in and read that stage's file at `<directory containing this AGENTS.md>/sdlc/<stage filename>`. The `sdlc/` child directory is one level **below** this file's directory: for example, if this file is `/user-data/ballast/sdlc/AGENTS.md`, intake is `/user-data/ballast/sdlc/sdlc/01-intake.md`. Load a stage's file when the task enters that stage, not all at once. Name the stage when you start working in it. If a supporting file is unavailable, follow this core and the repository's instructions; do not block ordinary work on a missing tool or file.
 
 | Stage | Load when | File |
 | --- | --- | --- |
