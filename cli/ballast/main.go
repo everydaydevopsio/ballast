@@ -526,7 +526,19 @@ func run(args []string) int {
 			return 0
 		}
 
-		selectedLanguage = detectLanguage(root)
+		// A single-language .rulesrc.json is an explicit Ballast selection.
+		// The legacy detector scores that filename as TypeScript, which can
+		// otherwise turn a saved Go project into TypeScript on upgrade.
+		configured, err := loadMonorepoConfig(root)
+		if err != nil {
+			fmt.Println(err)
+			return 1
+		}
+		if configured != nil && len(configured.Languages) == 1 && isSupportedLanguage(language(configured.Languages[0])) {
+			selectedLanguage = language(configured.Languages[0])
+		} else {
+			selectedLanguage = detectLanguage(root)
+		}
 		if selectedLanguage == "" {
 			fmt.Printf(
 				"Could not detect repository language. Use --language %s.\n",
@@ -2282,6 +2294,12 @@ func hasFlag(args []string, longFlag string, shortFlag string) bool {
 
 func runCommand(name string, args []string) error {
 	cmd := exec.Command(name, args...)
+	// Corepack chooses pnpm's version from the process working directory,
+	// before pnpm can interpret --dir. Source installs may start in an
+	// unrelated project, so select the source packageManager first.
+	if name == "pnpm" && len(args) >= 2 && args[0] == "--dir" {
+		cmd.Dir = args[1]
+	}
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = os.Stdin

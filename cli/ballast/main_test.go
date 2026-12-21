@@ -5664,6 +5664,32 @@ func TestRunMonorepoInstallPreservesTaskSystemFromExistingConfig(t *testing.T) {
 	}
 }
 
+func TestSingleLanguageRefreshKeepsConfiguredGoBackend(t *testing.T) {
+	root := resolvedTempDir(t)
+	mustWriteFile(t, filepath.Join(root, "go.mod"), "module example.com/fixture\n\ngo 1.26\n")
+	mustWriteFile(t, filepath.Join(root, ".rulesrc.json"), `{"targets":["codex"],"agents":["linting"],"languages":["go"],"paths":{"go":["."]},"taskSystem":"none"}`)
+	originalEnsure, originalExec := ensureInstalledFunc, execToolFunc
+	t.Cleanup(func() { ensureInstalledFunc, execToolFunc = originalEnsure, originalExec })
+	ensureInstalledFunc = func(tool toolConfig) error { return nil }
+	var binary string
+	execToolFunc = func(name string, args []string, dir string, env map[string]string) (int, error) {
+		binary = name
+		return 0, nil
+	}
+	withWorkingDir(t, root, func() {
+		if code := run([]string{"install", "--refresh-config"}); code != 0 {
+			t.Fatalf("refresh exit code %d", code)
+		}
+	})
+	if !strings.Contains(binary, "ballast-go") {
+		t.Fatalf("refresh used %q instead of the saved Go backend", binary)
+	}
+	config, err := loadMonorepoConfig(root)
+	if err != nil || config == nil || !slices.Equal(config.Languages, []string{"go"}) {
+		t.Fatalf("refresh changed the saved language: %#v, %v", config, err)
+	}
+}
+
 func TestRunMonorepoRefreshConfigEnablesTaskAndSkillRefresh(t *testing.T) {
 	root := resolvedTempDir(t)
 	mustWriteFile(t, filepath.Join(root, "apps", "frontend", "tsconfig.json"), "{}")
