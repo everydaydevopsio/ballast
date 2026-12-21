@@ -216,6 +216,66 @@ func TestSetupRejectsInvalidScopeAndUnavailableAgentsWithoutWriting(t *testing.T
 	}
 }
 
+func TestSetupMCPStateRejectsMalformedAndConflictingProviderEntries(t *testing.T) {
+	_, claudeHome, _ := rulesTestHomes(t)
+	if err := os.MkdirAll(claudeHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(claudeHome, ".claude.json")
+	for _, test := range []struct {
+		name, contents, want string
+		wantError            bool
+	}{
+		{"malformed", `{`, "unknown", true},
+		{"foreign transport", `{"mcpServers":{"ballast":{"type":"http","command":"/fixture/ballast","args":["mcp","serve"]}}}`, "conflict", false},
+		{"foreign command", `{"mcpServers":{"ballast":{"type":"stdio","command":"/other/ballast","args":["mcp","serve"]}}}`, "conflict", false},
+		{"missing entry", `{"mcpServers":{"unrelated":{"type":"stdio","command":"other"}}}`, "missing", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := os.WriteFile(configPath, []byte(test.contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			state, err := setupMCPState("claude", "unused-claude", "/fixture/ballast")
+			if state != test.want || (err != nil) != test.wantError {
+				t.Fatalf("state=%q err=%v; want %q, error=%v", state, err, test.want, test.wantError)
+			}
+		})
+	}
+}
+
+func TestSetupCodexMCPStateDoesNotTrustMalformedOrFailedInspection(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake provider executable uses POSIX shell")
+	}
+	_, _, codexHome := rulesTestHomes(t)
+	if err := os.MkdirAll(codexHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	provider := filepath.Join(t.TempDir(), "codex")
+	if err := os.WriteFile(provider, []byte("#!/bin/sh\nif [ \"$BALLAST_FAKE_CODEX_FAIL\" = 1 ]; then exit 7; fi\nprintf '%s' \"$BALLAST_FAKE_CODEX_LIST\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name, list string
+		fail       bool
+	}{
+		{"invalid JSON", "{", false},
+		{"wrong response shape", `{"mcpServers":[]}`, false},
+		{"provider failure", "", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("BALLAST_FAKE_CODEX_LIST", test.list)
+			if test.fail {
+				t.Setenv("BALLAST_FAKE_CODEX_FAIL", "1")
+			}
+			state, err := setupMCPState("codex", provider, "/fixture/ballast")
+			if state != "unknown" || err == nil {
+				t.Fatalf("unverifiable Codex state reported as %q, %v", state, err)
+			}
+		})
+	}
+}
+
 func TestSetupReportsDisabledCodexMCPWithoutReplacingIt(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake provider executable uses POSIX shell")

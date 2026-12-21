@@ -415,6 +415,13 @@ func callBallastMCPContext(ctx context.Context, name string, args mcpToolArgs) (
 		default:
 			return "", errors.New("action must be install, upgrade, or configure")
 		}
+		writeTargets := args.Targets
+		if args.Action == "upgrade" {
+			writeTargets = config.Targets
+		}
+		if err := preflightMCPWritableTargets(root, writeTargets); err != nil {
+			return "", err
+		}
 		if _, err := invokeMCPCLI(ctx, root, command...); err != nil {
 			return "", err
 		}
@@ -529,6 +536,42 @@ func hasMCPRootMarker(dir string) bool {
 		}
 	}
 	return false
+}
+
+// A provider sandbox may permit reading its project instruction directory but
+// refuse writes there. Detect that before installing backends or support files
+// so a failed apply leaves no partial Ballast project configuration.
+func preflightMCPWritableTargets(root string, targets []string) error {
+	for _, target := range targets {
+		if !slices.Contains(supportedTargets, target) {
+			return fmt.Errorf("unsupported target: %s", target)
+		}
+		path := filepath.Join(root, "."+target)
+		created := false
+		if err := os.Mkdir(path, 0o700); err == nil {
+			created = true
+		} else if !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("project %s surface is not writable: %w", target, err)
+		}
+		probe, err := os.CreateTemp(path, ".ballast-write-check-")
+		if err != nil {
+			if created {
+				_ = os.Remove(path)
+			}
+			return fmt.Errorf("project %s surface is not writable: %w", target, err)
+		}
+		closeErr := probe.Close()
+		removeErr := os.Remove(probe.Name())
+		if created {
+			if err := os.Remove(path); err != nil {
+				return fmt.Errorf("clean up project %s write check: %w", target, err)
+			}
+		}
+		if closeErr != nil || removeErr != nil {
+			return fmt.Errorf("clean up project %s write check: close=%v remove=%v", target, closeErr, removeErr)
+		}
+	}
+	return nil
 }
 
 func preflightMCPWrites(root string) error {
