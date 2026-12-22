@@ -13,6 +13,10 @@ import (
 // auditUserRules is deliberately read-only. A file on disk proves configuration,
 // never that a provider loaded or obeyed it in a session.
 func auditUserRules(dir string) int {
+	return auditUserRulesWithProviderPaths(dir, true)
+}
+
+func auditUserRulesWithProviderPaths(dir string, showProviderPaths bool) int {
 	fmt.Printf("User SDLC rules audit (running Ballast %s)\n", normalizeVersion(resolveVersion()))
 	names, err := rulesFileNames()
 	if err != nil {
@@ -71,7 +75,11 @@ func auditUserRules(dir string) int {
 		if readErr == nil && rulesReferenceVersion(string(data)) != "" {
 			state += " (version " + rulesReferenceVersion(string(data)) + ")"
 		}
-		fmt.Printf("%s reference: %s (%s)\n", target, state, path)
+		if showProviderPaths {
+			fmt.Printf("%s reference: %s (%s)\n", target, state, path)
+		} else {
+			fmt.Printf("%s reference: %s (provider path withheld)\n", target, state)
+		}
 		if !strings.HasPrefix(state, "configured") {
 			referenceIssues++
 		}
@@ -79,10 +87,18 @@ func auditUserRules(dir string) int {
 			overrideState, override, overrideErr := codexOverrideState()
 			switch {
 			case overrideState == "shadowing":
-				fmt.Printf("codex discoverability: shadowed (AGENTS.override.md takes precedence; integrate the shared reference manually: %s)\n", override)
+				if showProviderPaths {
+					fmt.Printf("codex discoverability: shadowed (AGENTS.override.md takes precedence; integrate the shared reference manually: %s)\n", override)
+				} else {
+					fmt.Println("codex discoverability: shadowed (AGENTS.override.md takes precedence; integrate the shared reference manually; provider path withheld)")
+				}
 				referenceIssues++
 			case overrideState == "referenced":
-				fmt.Printf("codex discoverability: unknown (AGENTS.override.md takes precedence; provider loading unverified: %s)\n", override)
+				if showProviderPaths {
+					fmt.Printf("codex discoverability: unknown (AGENTS.override.md takes precedence; provider loading unverified: %s)\n", override)
+				} else {
+					fmt.Println("codex discoverability: unknown (AGENTS.override.md takes precedence; provider loading unverified; provider path withheld)")
+				}
 			case overrideErr != nil || overrideState == "inaccessible":
 				fmt.Println("codex discoverability: unknown (AGENTS.override.md inaccessible)")
 				referenceIssues++

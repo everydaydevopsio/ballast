@@ -187,6 +187,34 @@ func TestUserRulesRemovalRetainsCodexOverrideReference(t *testing.T) {
 	}
 }
 
+func TestUserRulesRemovalRetainsCodexOverrideReferenceForms(t *testing.T) {
+	for _, form := range []string{"native", "quoted", "slash"} {
+		t.Run(form, func(t *testing.T) {
+			data, _, codex := rulesTestHomes(t)
+			if code := runUserRules([]string{"install", "--target", "codex"}); code != 0 {
+				t.Fatal(code)
+			}
+			core := filepath.Join(data, "ballast", "sdlc", "AGENTS.md")
+			reference := core
+			switch form {
+			case "quoted":
+				reference = fmt.Sprintf("%q", core)
+			case "slash":
+				reference = filepath.ToSlash(core)
+			}
+			if err := os.WriteFile(filepath.Join(codex, "AGENTS.override.md"), []byte("Read "+reference+" for software work.\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if code := runUserRules([]string{"remove", "--target", "codex"}); code != 0 {
+				t.Fatal(code)
+			}
+			if _, err := os.Stat(core); err != nil {
+				t.Fatalf("%s override was stranded: %v", form, err)
+			}
+		})
+	}
+}
+
 func TestUserRulesLegacyRelativeRegistryRetainsBundle(t *testing.T) {
 	data, _, _ := rulesTestHomes(t)
 	dir := filepath.Join(data, "ballast", "sdlc")

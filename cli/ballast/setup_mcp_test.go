@@ -494,6 +494,64 @@ func TestSetupReportsCodexOverrideShadowingWithoutEditingIt(t *testing.T) {
 	}
 }
 
+func TestSetupReportsRecoverablePartialFailures(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake provider executable uses POSIX shell")
+	}
+	for _, scenario := range []string{"relative config home", "provider file directory", "inaccessible override", "missing launcher"} {
+		t.Run(scenario, func(t *testing.T) {
+			_, _, codex := rulesTestHomes(t)
+			bin := t.TempDir()
+			if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			if err := os.MkdirAll(codex, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			switch scenario {
+			case "relative config home":
+				t.Setenv("CODEX_HOME", "relative-home")
+			case "provider file directory":
+				if err := os.Mkdir(filepath.Join(codex, "AGENTS.md"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			case "inaccessible override":
+				if err := os.Mkdir(filepath.Join(codex, "AGENTS.override.md"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			args := []string{"--target", "codex", "--no-mcp"}
+			if scenario == "missing launcher" {
+				args = []string{"--target", "codex"}
+			}
+			output := captureStdout(t, func() {
+				if code := runSetup(args); code == 0 {
+					t.Fatal("partial setup was reported as complete")
+				}
+			})
+			switch scenario {
+			case "relative config home":
+				if !strings.Contains(output, "CODEX_HOME must be absolute") {
+					t.Fatal(output)
+				}
+			case "provider file directory":
+				if !strings.Contains(output, "SDLC rules failed") {
+					t.Fatal(output)
+				}
+			case "inaccessible override":
+				if !strings.Contains(output, "SDLC loading is unknown") {
+					t.Fatal(output)
+				}
+			case "missing launcher":
+				if !strings.Contains(output, "MCP unavailable") {
+					t.Fatal(output)
+				}
+			}
+		})
+	}
+}
+
 func TestCodexOverrideClassificationHandlesIntegratedAndInvalidFiles(t *testing.T) {
 	data, _, codex := rulesTestHomes(t)
 	if err := os.MkdirAll(codex, 0o700); err != nil {
@@ -1263,12 +1321,33 @@ func TestMCPDiscoveryChecksCancellationAndScanBound(t *testing.T) {
 func TestMCPAuditRedactsProviderPaths(t *testing.T) {
 	report := "claude reference: missing (/private/claude/CLAUDE.md)\ncodex reference: configured (version dev) (/private/codex/AGENTS.md)\ncodex discoverability: unknown (AGENTS.override.md takes precedence: /private/codex/AGENTS.override.md)\nproject security: partial\n"
 	redacted := redactMCPAuditPaths(report)
-	if strings.Contains(redacted, "/private/") || !strings.Contains(redacted, "claude reference: missing") || !strings.Contains(redacted, "codex reference: configured (version dev)") || !strings.Contains(redacted, "codex discoverability: unknown") || !strings.Contains(redacted, "project security: partial") {
+	if strings.Contains(redacted, "/private/") || !strings.Contains(redacted, "claude reference: missing") || !strings.Contains(redacted, "codex reference: configured") || !strings.Contains(redacted, "codex discoverability: unknown") || !strings.Contains(redacted, "project security: partial") {
 		t.Fatalf("unexpected redaction: %q", redacted)
 	}
 	shadowed := redactMCPAuditPaths("codex discoverability: shadowed (AGENTS.override.md takes precedence: /private/codex/AGENTS.override.md)")
 	if strings.Contains(shadowed, "/private/") || !strings.Contains(shadowed, "codex discoverability: shadowed") {
 		t.Fatalf("shadowed override was concealed or path leaked: %s", shadowed)
+	}
+	parenthesized := redactMCPAuditPaths("codex reference: configured (version dev) (/private/work (secret)/codex/AGENTS.md)")
+	if strings.Contains(parenthesized, "/private/") || strings.Contains(parenthesized, "secret") || !strings.Contains(parenthesized, "codex reference: configured") {
+		t.Fatalf("parenthesized provider path leaked: %s", parenthesized)
+	}
+}
+
+func TestPrivateAuditFormatsStatusWithoutProviderPaths(t *testing.T) {
+	_, _, _ = rulesTestHomes(t)
+	codex := filepath.Join(t.TempDir(), "codex (work)")
+	t.Setenv("CODEX_HOME", codex)
+	if code := runUserRules([]string{"install", "--target", "codex"}); code != 0 {
+		t.Fatal(code)
+	}
+	report := captureStdout(t, func() {
+		if code := runUserRules([]string{"audit", "--no-provider-paths"}); code != 0 {
+			t.Fatalf("private audit failed: %d", code)
+		}
+	})
+	if strings.Contains(report, codex) || strings.Contains(report, "codex (work)") || !strings.Contains(report, "codex reference: configured (version") || !strings.Contains(report, "(provider path withheld)") {
+		t.Fatalf("private audit leaked provider path or lost status: %s", report)
 	}
 }
 

@@ -289,10 +289,14 @@ func codexOverrideState() (string, string, error) {
 		return "unknown", path, err
 	}
 	core := filepath.Join(dir, "AGENTS.md")
-	if strings.Contains(string(data), core) || strings.Contains(string(data), fmt.Sprintf("%q", core)) || strings.Contains(string(data), filepath.ToSlash(core)) {
+	if referencesSharedCore(string(data), core) {
 		return "referenced", path, nil
 	}
 	return "shadowing", path, nil
+}
+
+func referencesSharedCore(content, core string) bool {
+	return strings.Contains(content, core) || strings.Contains(content, fmt.Sprintf("%q", core)) || strings.Contains(content, filepath.ToSlash(core))
 }
 
 func readRulesReferences(dir string) (rulesReferences, bool, error) {
@@ -378,7 +382,7 @@ func bundleHasOtherReferences(dir string) (bool, error) {
 					return true, err
 				}
 				// Overrides are edited manually and may omit Ballast markers.
-				if strings.Contains(string(content), rulesBegin) || strings.Contains(string(content), filepath.Join(dir, "AGENTS.md")) {
+				if strings.Contains(string(content), rulesBegin) || referencesSharedCore(string(content), filepath.Join(dir, "AGENTS.md")) {
 					return true, nil
 				}
 			} else if !errors.Is(err, os.ErrNotExist) {
@@ -448,6 +452,9 @@ func runUserRules(args []string) int {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		action, args = args[0], args[1:]
 	}
+	if action == "audit" && slices.Equal(args, []string{"--no-provider-paths"}) {
+		return runUserRulesForTargets([]string{"audit", "--no-provider-paths"}, userSkillTargets)
+	}
 	targets := userSkillTargets
 	if len(args) > 0 {
 		if action == "audit" || len(args) != 2 || args[0] != "--target" {
@@ -474,7 +481,8 @@ func runUserRulesForTargets(args, targets []string) int {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		action, args = args[0], args[1:]
 	}
-	if !slices.Contains([]string{"install", "remove", "status", "audit"}, action) || len(args) > 0 {
+	privateAudit := action == "audit" && slices.Equal(args, []string{"--no-provider-paths"})
+	if !slices.Contains([]string{"install", "remove", "status", "audit"}, action) || (len(args) > 0 && !privateAudit) {
 		fmt.Println("Usage: ballast user-rules [install|remove|status|audit]")
 		return 1
 	}
@@ -485,7 +493,7 @@ func runUserRulesForTargets(args, targets []string) int {
 	}
 	core := filepath.Join(dir, "AGENTS.md")
 	if action == "audit" {
-		return auditUserRules(dir)
+		return auditUserRulesWithProviderPaths(dir, !privateAudit)
 	}
 	if action == "install" || action == "remove" {
 		unlock, err := lockUserRules(dir)

@@ -252,7 +252,7 @@ func callBallastMCPContext(ctx context.Context, name string, args mcpToolArgs) (
 		return "", err
 	}
 	if name == "ballast_audit" {
-		result, err := invokeMCPCLI(ctx, root, "user-rules", "audit")
+		result, err := invokeMCPCLI(ctx, root, "user-rules", "audit", "--no-provider-paths")
 		if err != nil {
 			return "", err
 		}
@@ -504,9 +504,15 @@ func redactMCPAuditPaths(report string) string {
 	lines := strings.Split(report, "\n")
 	for i, line := range lines {
 		if strings.HasPrefix(line, "claude reference:") || strings.HasPrefix(line, "codex reference:") {
-			if start := strings.LastIndex(line, " ("); start >= 0 {
-				lines[i] = line[:start] + " (provider path withheld)"
+			if strings.HasSuffix(line, " (provider path withheld)") {
+				continue
 			}
+			prefix, rest, _ := strings.Cut(line, ":")
+			state := "unknown"
+			if fields := strings.Fields(rest); len(fields) > 0 {
+				state = fields[0]
+			}
+			lines[i] = prefix + ": " + state + " (provider path withheld)"
 		} else if strings.HasPrefix(line, "codex discoverability:") {
 			if strings.Contains(line, "shadowed") {
 				lines[i] = "codex discoverability: shadowed (AGENTS.override.md takes precedence; manual integration needed; provider path withheld)"

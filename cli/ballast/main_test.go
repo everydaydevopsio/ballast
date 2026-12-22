@@ -34,6 +34,28 @@ func TestDoctorFixUsesOnlyConfiguredBackends(t *testing.T) {
 	}
 }
 
+func TestWriteSupportFileSafeReplacesOnlyRegularFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "AGENTS.md")
+	if err := os.WriteFile(path, []byte("existing guidance"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSupportFileSafe(path, "managed guidance"); err != nil {
+		t.Fatalf("regular support file update failed: %v", err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "managed guidance" {
+		t.Fatalf("regular support file update lost content: %q %v", data, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSupportFileSafe(path, "replacement"); err == nil {
+		t.Fatal("directory support path was replaced")
+	}
+}
+
 func TestRunVersionSkipsLanguageDetection(t *testing.T) {
 	t.Run("plain version flag", func(t *testing.T) {
 		output := captureStdout(t, func() {
