@@ -509,6 +509,12 @@ func TestCodexOverrideClassificationHandlesIntegratedAndInvalidFiles(t *testing.
 	if state, _, err := codexOverrideState(); err != nil || state != "missing" {
 		t.Fatalf("empty override = %q, %v", state, err)
 	}
+	if err := os.WriteFile(override, []byte(rulesBegin+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if state, _, err := codexOverrideState(); err != nil || state != "shadowing" {
+		t.Fatalf("marker without core reference = %q, %v", state, err)
+	}
 	if err := os.WriteFile(override, []byte("Read "+filepath.Join(data, "ballast", "sdlc", "AGENTS.md")), 0o600); err != nil {
 		t.Fatal(err)
 	}
