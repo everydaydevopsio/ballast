@@ -515,11 +515,14 @@ func TestCodexOverrideClassificationHandlesIntegratedAndInvalidFiles(t *testing.
 	if state, _, err := codexOverrideState(); err != nil || state != "shadowing" {
 		t.Fatalf("marker without core reference = %q, %v", state, err)
 	}
-	if err := os.WriteFile(override, []byte("Read "+filepath.Join(data, "ballast", "sdlc", "AGENTS.md")), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if state, _, err := codexOverrideState(); err != nil || state != "referenced" {
-		t.Fatalf("integrated override = %q, %v", state, err)
+	core := filepath.Join(data, "ballast", "sdlc", "AGENTS.md")
+	for _, body := range []string{"Read " + core, rulesBlock("codex", core)} {
+		if err := os.WriteFile(override, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if state, _, err := codexOverrideState(); err != nil || state != "referenced" {
+			t.Fatalf("integrated override = %q, %v", state, err)
+		}
 	}
 	if err := os.Remove(override); err != nil {
 		t.Fatal(err)
@@ -1115,6 +1118,40 @@ func TestMCPInstallIgnoresUnselectedAgentSymlink(t *testing.T) {
 	}
 	if info, err := os.Lstat(filepath.Join(root, ".claude")); err != nil || info.Mode()&os.ModeSymlink == 0 {
 		t.Fatalf("unselected custom surface changed: %v", err)
+	}
+}
+
+func TestGeminiFallbackRejectsDanglingExternalAgentsLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires developer mode on Windows")
+	}
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".rulesrc.json"), []byte(`{"targets":["gemini"],"languages":["go"],"paths":{"go":["."]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "GEMINI.md"), []byte("# Existing Gemini guidance\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "external-agents.md")
+	link := filepath.Join(root, "AGENTS.md")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := callBallastMCP("ballast_apply", mcpToolArgs{Root: root, Action: "upgrade", Confirm: true, AllowExisting: true}); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("Gemini MCP apply accepted fallback symlink: %v", err)
+	}
+	plan := &monorepoPlan{Targets: []string{"gemini"}, Config: monorepoConfig{Targets: []string{"gemini"}}}
+	if err := updateMonorepoSupportFiles(root, plan, []string{"--patch"}); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("direct Gemini fallback followed symlink: %v", err)
+	}
+	if _, err := os.Lstat(outside); !os.IsNotExist(err) {
+		t.Fatalf("external target was created: %v", err)
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("custom AGENTS.md link was replaced: %v", err)
 	}
 }
 

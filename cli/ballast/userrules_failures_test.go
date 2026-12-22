@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -231,4 +232,118 @@ func TestUserRulesScopedRemoveIgnoresUnrelatedClaudeSymlink(t *testing.T) {
 	if code := runUserRules([]string{"remove", "--target", "unknown"}); code == 0 {
 		t.Fatal("invalid target accepted")
 	}
+}
+
+func TestUserRulesStatusDetectsLegacyLinkAndWrongCore(t *testing.T) {
+	t.Run("legacy link", func(t *testing.T) {
+		_, _, codex := rulesTestHomes(t)
+		if err := os.MkdirAll(codex, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		legacy := filepath.Join(t.TempDir(), "dotfiles", "agents", "AGENTS.md")
+		if err := os.MkdirAll(filepath.Dir(legacy), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(legacy, []byte("# Global Agent Rules\nCustom guidance\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(legacy, filepath.Join(codex, "AGENTS.md")); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		status := captureStdout(t, func() { _ = runUserRules([]string{"status", "--target", "codex"}) })
+		if !strings.Contains(status, "legacy dotfiles link") || strings.Contains(status, "configured") {
+			t.Fatalf("legacy reference was trusted: %s", status)
+		}
+	})
+	t.Run("wrong shared core", func(t *testing.T) {
+		_, _, codex := rulesTestHomes(t)
+		if code := runUserRules([]string{"install", "--target", "codex"}); code != 0 {
+			t.Fatal(code)
+		}
+		provider := filepath.Join(codex, "AGENTS.md")
+		foreign := rulesBlock("codex", filepath.Join(t.TempDir(), "AGENTS.md"))
+		if err := os.WriteFile(provider, []byte(foreign), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		status := captureStdout(t, func() { _ = runUserRules([]string{"status", "--target", "codex"}) })
+		if !strings.Contains(status, "codex: drifted") {
+			t.Fatalf("wrong shared core was trusted: %s", status)
+		}
+	})
+}
+
+func TestUserRulesRemoveRetainsBundleWhenRegistryOrCoreIsDamaged(t *testing.T) {
+	for _, damaged := range []string{"registry", "core"} {
+		t.Run(damaged, func(t *testing.T) {
+			data, _, _ := rulesTestHomes(t)
+			if code := runUserRules([]string{"install", "--target", "codex"}); code != 0 {
+				t.Fatal(code)
+			}
+			dir := filepath.Join(data, "ballast", "sdlc")
+			core := filepath.Join(dir, "AGENTS.md")
+			path := core
+			if damaged == "registry" {
+				path = filepath.Join(dir, rulesReferencesName)
+			}
+			body, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, append(body, []byte("custom edit")...), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			output := captureStdout(t, func() {
+				code := runUserRules([]string{"remove", "--target", "codex"})
+				if damaged == "registry" && code == 0 {
+					t.Fatal("damaged registry was accepted")
+				}
+				if damaged == "core" && code != 0 {
+					t.Fatal("safe removal of other managed files failed")
+				}
+			})
+			if damaged == "core" && !strings.Contains(output, "preserved edited or unmanaged user rules file") {
+				t.Fatalf("edited core preservation was not reported: %s", output)
+			}
+			if _, err := os.Stat(core); err != nil {
+				t.Fatalf("bundle removed after %s damage: %v", damaged, err)
+			}
+		})
+	}
+}
+
+func TestUserRulesStatusRefusesInvalidProviderHomesAndUnreadableInstructions(t *testing.T) {
+	t.Run("relative home", func(t *testing.T) {
+		_, _, _ = rulesTestHomes(t)
+		t.Setenv("CODEX_HOME", "relative-codex-home")
+		if code := runUserRules([]string{"status", "--target", "codex"}); code == 0 {
+			t.Fatal("relative provider home accepted")
+		}
+	})
+	t.Run("file home", func(t *testing.T) {
+		_, _, _ = rulesTestHomes(t)
+		file := filepath.Join(t.TempDir(), "home-file")
+		if err := os.WriteFile(file, []byte("custom"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("CODEX_HOME", file)
+		if code := runUserRules([]string{"status", "--target", "codex"}); code == 0 {
+			t.Fatal("non-directory provider home accepted")
+		}
+	})
+	t.Run("unreadable instructions", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("permission-restricted fixture requires a non-root Unix user")
+		}
+		_, _, codex := rulesTestHomes(t)
+		if err := os.MkdirAll(codex, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(codex, "AGENTS.md")
+		if err := os.WriteFile(path, []byte("custom"), 0o000); err != nil {
+			t.Fatal(err)
+		}
+		if code := runUserRules([]string{"status", "--target", "codex"}); code == 0 {
+			t.Fatal("unreadable provider instructions were trusted")
+		}
+	})
 }

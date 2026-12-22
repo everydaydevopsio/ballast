@@ -4385,7 +4385,7 @@ func updateMonorepoSupportFiles(root string, plan *monorepoPlan, args []string) 
 		path := supportFilePath(root, target)
 		content := buildMonorepoSupportFile(root, plan, target)
 		if !fileExists(path) {
-			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			if err := writeSupportFileSafe(path, content); err != nil {
 				return err
 			}
 			continue
@@ -4400,19 +4400,33 @@ func updateMonorepoSupportFiles(root string, plan *monorepoPlan, args []string) 
 			allowUnmanaged = confirmed
 		}
 		merged := mergeManagedSupportSections(existing, content, allowUnmanaged)
-		if err := os.WriteFile(path, []byte(merged), 0o644); err != nil {
+		if err := writeSupportFileSafe(path, merged); err != nil {
 			return err
 		}
 		if target == "gemini" {
 			agentsPath := supportFilePath(root, "codex")
 			if !fileExists(agentsPath) {
-				if err := os.WriteFile(agentsPath, []byte(buildMonorepoSupportFile(root, plan, "codex")), 0o644); err != nil {
+				if err := writeSupportFileSafe(agentsPath, buildMonorepoSupportFile(root, plan, "codex")); err != nil {
 					return err
 				}
 			}
 		}
 	}
 	return nil
+}
+
+func writeSupportFileSafe(path, content string) error {
+	mode := os.FileMode(0o644)
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("support file is not a regular file: %s", path)
+		}
+		mode = info.Mode().Perm()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// Atomic replacement cannot follow a link swapped in after Lstat.
+	return writeFileAtomic(path, []byte(content), mode)
 }
 
 func cleanupRemovedMonorepoTargets(root string, plan *monorepoPlan) error {
@@ -4426,7 +4440,7 @@ func cleanupRemovedMonorepoTargets(root string, plan *monorepoPlan) error {
 		if target == "claude" || target == "codex" || target == "gemini" {
 			path := supportFilePath(root, target)
 			if fileExists(path) {
-				if err := os.WriteFile(path, []byte(removeManagedSections(readFile(path))), 0o644); err != nil {
+				if err := writeSupportFileSafe(path, removeManagedSections(readFile(path))); err != nil {
 					return err
 				}
 			}

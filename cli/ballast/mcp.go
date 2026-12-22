@@ -637,6 +637,10 @@ func preflightMCPWrites(root string, targets []string) error {
 		if target == "claude" || target == "codex" || target == "gemini" {
 			names = append(names, filepath.Base(supportFilePath(root, target)))
 		}
+		if target == "gemini" {
+			// Gemini's managed manifest may create AGENTS.md as a fallback.
+			names = append(names, "AGENTS.md")
+		}
 	}
 	for _, name := range uniqueStrings(names) {
 		path := filepath.Join(root, name)

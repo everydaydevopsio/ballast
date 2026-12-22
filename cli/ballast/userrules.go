@@ -288,7 +288,8 @@ func codexOverrideState() (string, string, error) {
 	if err != nil {
 		return "unknown", path, err
 	}
-	if strings.Contains(string(data), filepath.Join(dir, "AGENTS.md")) {
+	core := filepath.Join(dir, "AGENTS.md")
+	if strings.Contains(string(data), core) || strings.Contains(string(data), fmt.Sprintf("%q", core)) || strings.Contains(string(data), filepath.ToSlash(core)) {
 		return "referenced", path, nil
 	}
 	return "shadowing", path, nil
