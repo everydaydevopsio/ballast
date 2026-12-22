@@ -42,6 +42,8 @@ All tools take an absolute software project root. A nested path, relative path, 
 
 When selecting `github-pr-review-cycle`, provide `codeReviewer` explicitly unless the project already records one. Ballast never infers a reviewer. Configuring an additional target retains existing targets. A managed upgrade uses saved configuration even when repository discovery reaches its scan bound; inspect and plan disclose incomplete discovery. Repository repair and upgrade install only backends selected by the saved languages, while an unconfigured `doctor --fix` remains an all-backend recovery command.
 
+In MCP install/configure requests, omit `agents` or `skills` to use Ballast's defaults or saved choices; send an explicit empty array to select none. A skill-only install can send `agents: []` with selected skills. The CLI remains available for the same narrow selection and automation or recovery.
+
 Codex gives `AGENTS.override.md` precedence over `AGENTS.md`. If a nonempty override omits the shared Ballast reference, `ballast setup` and `setup --status` report the reference as shadowed and preserve the override for manual integration. A managed reference in `AGENTS.md` alone is not evidence that Codex loaded the rules.
 
 MCP audit omits provider config paths before formatting its response. For a shareable CLI audit, use `ballast user-rules audit --no-provider-paths`; local `ballast user-rules audit` retains paths for diagnosis. Both modes are read only and report configuration evidence separately from observed provider behavior.

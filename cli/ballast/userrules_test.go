@@ -215,6 +215,28 @@ func TestUserRulesRemovalRetainsCodexOverrideReferenceForms(t *testing.T) {
 	}
 }
 
+func TestScopedRemovalRetainsUnmarkedClaudeImport(t *testing.T) {
+	data, claude, _ := rulesTestHomes(t)
+	if code := runUserRules([]string{"install"}); code != 0 {
+		t.Fatal(code)
+	}
+	core := filepath.Join(data, "ballast", "sdlc", "AGENTS.md")
+	custom := "Custom Claude instructions.\n@" + claudeImportPath(core, runtime.GOOS == "windows") + "\n"
+	provider := filepath.Join(claude, "CLAUDE.md")
+	if err := os.WriteFile(provider, []byte(custom), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := runUserRules([]string{"remove", "--target", "codex"}); code != 0 {
+		t.Fatal(code)
+	}
+	if _, err := os.Stat(core); err != nil {
+		t.Fatalf("scoped removal stranded custom Claude import: %v", err)
+	}
+	if got, err := os.ReadFile(provider); err != nil || string(got) != custom {
+		t.Fatalf("custom Claude instructions changed: %q, %v", got, err)
+	}
+}
+
 func TestAuditClassifiesInaccessibleNewerAndMispointedGuidance(t *testing.T) {
 	for _, scenario := range []string{"bundle directory", "newer bundle", "wrong core", "unreadable provider"} {
 		t.Run(scenario, func(t *testing.T) {

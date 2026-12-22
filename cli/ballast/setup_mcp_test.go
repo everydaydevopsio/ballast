@@ -1313,6 +1313,56 @@ func TestMCPApplyPreflightsSelectedSurfaceBeforeInstaller(t *testing.T) {
 	}
 }
 
+func TestMCPExplicitEmptyAgentsInstallsSkillOnly(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(root, ".rulesrc.json")
+	previous := mcpInvokeCLI
+	called := false
+	mcpInvokeCLI = func(_ string, args ...string) (string, error) {
+		called = true
+		if slices.Contains(args, "--agent") || !slices.Contains(args, "ballast-audit") {
+			t.Fatalf("skill-only selection changed: %v", args)
+		}
+		return "ok", os.WriteFile(config, []byte(`{"targets":["codex"],"agents":[],"skills":["ballast-audit"],"taskSystem":"none"}`), 0o600)
+	}
+	t.Cleanup(func() { mcpInvokeCLI = previous })
+	var selection mcpToolArgs
+	if err := json.Unmarshal([]byte(`{"action":"install","targets":["codex"],"agents":[],"skills":["ballast-audit"],"confirm":true}`), &selection); err != nil {
+		t.Fatal(err)
+	}
+	selection.Root = root
+	result, err := callBallastMCP("ballast_apply", selection)
+	if err != nil || !called || !strings.Contains(result, `"agents":[]`) {
+		t.Fatalf("skill-only install failed: %v %s", err, result)
+	}
+}
+
+func TestMCPExplicitEmptySkillsDoesNotInstallDefaults(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(root, ".rulesrc.json")
+	previous := mcpInvokeCLI
+	mcpInvokeCLI = func(_ string, args ...string) (string, error) {
+		if slices.Contains(args, "--skill") || !slices.Contains(args, "docs") {
+			t.Fatalf("explicit empty skills changed: %v", args)
+		}
+		return "ok", os.WriteFile(config, []byte(`{"targets":["codex"],"agents":["docs"],"skills":[],"taskSystem":"none"}`), 0o600)
+	}
+	t.Cleanup(func() { mcpInvokeCLI = previous })
+	result, err := callBallastMCP("ballast_apply", mcpToolArgs{
+		Root: root, Action: "install", Targets: []string{"codex"},
+		Agents: []string{"docs"}, Skills: []string{}, Confirm: true,
+	})
+	if err != nil || !strings.Contains(result, `"skills":[]`) {
+		t.Fatalf("agent-only install failed: %v %s", err, result)
+	}
+}
+
 func TestMCPConfigurePreservesSavedReviewer(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {

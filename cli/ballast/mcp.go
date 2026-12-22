@@ -382,17 +382,17 @@ func callBallastMCPContext(ctx context.Context, name string, args mcpToolArgs) (
 				}
 			}
 			agents := args.Agents
-			if len(agents) == 0 && config != nil {
+			if args.Agents == nil && config != nil {
 				agents = config.Agents
 			}
-			if len(agents) == 0 && config == nil {
+			if args.Agents == nil && config == nil {
 				agents = []string{"sdlc-tools", "docs", "testing-process", "linting", "testing"}
 			}
 			skills := args.Skills
-			if len(skills) == 0 && config != nil {
+			if args.Skills == nil && config != nil {
 				skills = config.Skills
 			}
-			if len(skills) == 0 && args.Action == "install" {
+			if args.Skills == nil && args.Action == "install" {
 				skills = []string{"ballast-audit"}
 				for _, profile := range profiles {
 					if profile.Language == langGo || profile.Language == langPython || profile.Language == langTypeScript {

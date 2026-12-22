@@ -296,7 +296,7 @@ func codexOverrideState() (string, string, error) {
 }
 
 func referencesSharedCore(content, core string) bool {
-	return strings.Contains(content, core) || strings.Contains(content, fmt.Sprintf("%q", core)) || strings.Contains(content, filepath.ToSlash(core))
+	return strings.Contains(content, core) || strings.Contains(content, fmt.Sprintf("%q", core)) || strings.Contains(content, filepath.ToSlash(core)) || strings.Contains(content, claudeImportPath(core, runtime.GOOS == "windows"))
 }
 
 func readRulesReferences(dir string) (rulesReferences, bool, error) {
@@ -403,7 +403,7 @@ func bundleHasOtherReferences(dir string) (bool, error) {
 		if err != nil {
 			return true, err
 		}
-		if strings.Contains(string(data), rulesBegin) || strings.Contains(string(data), rulesEnd) {
+		if strings.Contains(string(data), rulesBegin) || strings.Contains(string(data), rulesEnd) || referencesSharedCore(string(data), filepath.Join(dir, "AGENTS.md")) {
 			return true, nil
 		}
 	}
