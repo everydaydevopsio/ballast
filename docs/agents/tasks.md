@@ -28,6 +28,7 @@ When `tasks` is selected and `.rulesrc.json` does not already include `taskSyste
 
 Valid `taskSystem` values are:
 
+- `none` — keep task notes local and disable external tracker and ticket lifecycle requirements; choose this when no concrete tracker is evidenced
 - `github`
 - `jira`
 - `linear`

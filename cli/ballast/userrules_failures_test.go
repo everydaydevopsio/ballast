@@ -142,3 +142,93 @@ func TestUserRulesRemovePreservesDriftedAndUnrelatedProviderPaths(t *testing.T) 
 		})
 	}
 }
+
+func TestUserRulesInstallFailsClosedOnInvalidDataAndProviderParents(t *testing.T) {
+	t.Run("data parent is a file", func(t *testing.T) {
+		_, _, codex := rulesTestHomes(t)
+		blocked := filepath.Join(t.TempDir(), "data-file")
+		if err := os.WriteFile(blocked, []byte("custom"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("XDG_DATA_HOME", blocked)
+		if code := runUserRulesForTargets([]string{"install"}, []string{"codex"}); code == 0 {
+			t.Fatal("installed through non-directory data home")
+		}
+		if _, err := os.Lstat(filepath.Join(codex, "AGENTS.md")); !os.IsNotExist(err) {
+			t.Fatalf("provider changed before data-home failure: %v", err)
+		}
+	})
+	t.Run("provider parent is a file", func(t *testing.T) {
+		data, _, _ := rulesTestHomes(t)
+		blocked := filepath.Join(t.TempDir(), "codex-file")
+		if err := os.WriteFile(blocked, []byte("custom"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("CODEX_HOME", blocked)
+		if code := runUserRulesForTargets([]string{"install"}, []string{"codex"}); code == 0 {
+			t.Fatal("installed through non-directory provider home")
+		}
+		if _, err := os.Lstat(filepath.Join(data, "ballast", "sdlc", "AGENTS.md")); !os.IsNotExist(err) {
+			t.Fatalf("bundle written before provider preflight: %v", err)
+		}
+	})
+}
+
+func TestUserRulesInstallPreservesDamagedBundleEntry(t *testing.T) {
+	data, _, codex := rulesTestHomes(t)
+	if code := runUserRulesForTargets([]string{"install"}, []string{"codex"}); code != 0 {
+		t.Fatal(code)
+	}
+	provider := filepath.Join(codex, "AGENTS.md")
+	before, err := os.ReadFile(provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := filepath.Join(data, "ballast", "sdlc", "AGENTS.md")
+	if err := os.Remove(core); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(core, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code := runUserRulesForTargets([]string{"install"}, []string{"codex"}); code == 0 {
+		t.Fatal("damaged bundle entry was replaced")
+	}
+	after, err := os.ReadFile(provider)
+	if err != nil || string(after) != string(before) {
+		t.Fatalf("provider was modified after bundle preflight failed: %v", err)
+	}
+}
+
+func TestUserRulesScopedRemoveIgnoresUnrelatedClaudeSymlink(t *testing.T) {
+	data, claude, codex := rulesTestHomes(t)
+	if err := os.MkdirAll(claude, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unrelated := filepath.Join(t.TempDir(), "custom-claude.md")
+	if err := os.WriteFile(unrelated, []byte("custom guidance"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(claude, "CLAUDE.md")
+	if err := os.Symlink(unrelated, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if code := runUserRules([]string{"install", "--target", "codex"}); code != 0 {
+		t.Fatal(code)
+	}
+	if code := runUserRules([]string{"remove", "--target", "codex"}); code != 0 {
+		t.Fatalf("Codex removal was blocked by unrelated Claude symlink: %d", code)
+	}
+	if _, err := os.Lstat(filepath.Join(codex, "AGENTS.md")); !os.IsNotExist(err) {
+		t.Fatalf("Codex reference survived scoped removal: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(data, "ballast", "sdlc", "AGENTS.md")); !os.IsNotExist(err) {
+		t.Fatalf("unused shared bundle survived scoped removal: %v", err)
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("unrelated Claude instructions changed: %v", err)
+	}
+	if code := runUserRules([]string{"remove", "--target", "unknown"}); code == 0 {
+		t.Fatal("invalid target accepted")
+	}
+}

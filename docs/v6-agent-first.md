@@ -24,6 +24,8 @@ Agent permissions still govern project writes. In a Codex workspace sandbox, MCP
 
 Existing v5 `user-skill` and `user-rules` commands remain supported for automation and dotfiles PR #3. That PR's call to `ballast user-rules install` continues to work; after installing v6, `ballast setup` adds the management skill and MCP entry. The old dotfiles handoff must remain readable until user-space migration has run. Do not use `setup-dev` as a replacement for `setup` or infer that `update` changes project rules.
 
+For scoped user-space cleanup, use `ballast user-rules remove --target codex` or `--target claude` after a correspondingly scoped setup. The shared bundle is removed only when no other provider reference is known or suspected; an unrelated provider instruction file is preserved.
+
 The v6 management skill carries a content checksum. Setup preserves an edited skill and any older marker-only skill whose content cannot be verified; it reports the conflict while continuing the independent MCP registration step. Review that file before explicitly replacing it with `ballast user-skill install --force`. Removal also retains unverified or edited skills, so uninstall cannot erase custom content.
 
 ## MCP tools and boundaries

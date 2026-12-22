@@ -443,7 +443,29 @@ func preflightRulesProviders(targets []string) error {
 }
 
 func runUserRules(args []string) int {
-	return runUserRulesForTargets(args, userSkillTargets)
+	action := "install"
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		action, args = args[0], args[1:]
+	}
+	targets := userSkillTargets
+	if len(args) > 0 {
+		if action == "audit" || len(args) != 2 || args[0] != "--target" {
+			fmt.Println("Usage: ballast user-rules [install|remove|status] [--target claude,codex] | audit")
+			return 1
+		}
+		targets = nil
+		for _, raw := range strings.Split(args[1], ",") {
+			target := strings.ToLower(strings.TrimSpace(raw))
+			if !slices.Contains(userSkillTargets, target) {
+				fmt.Printf("unsupported user-rules target: %q\n", raw)
+				return 1
+			}
+			if !slices.Contains(targets, target) {
+				targets = append(targets, target)
+			}
+		}
+	}
+	return runUserRulesForTargets([]string{action}, targets)
 }
 
 func runUserRulesForTargets(args, targets []string) int {
