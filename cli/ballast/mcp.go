@@ -348,6 +348,12 @@ func callBallastMCPContext(ctx context.Context, name string, args mcpToolArgs) (
 		var command []string
 		switch args.Action {
 		case "install", "configure":
+			if args.Skills != nil && len(args.Skills) == 0 {
+				return "", errors.New("an empty skills selection cannot be represented by the current installer; omit skills for defaults or select at least one skill")
+			}
+			if args.Action == "configure" && args.Agents != nil && len(args.Agents) == 0 {
+				return "", errors.New("clearing saved agents is not supported by configure; select agents explicitly or use the documented CLI recovery path")
+			}
 			if args.Action == "configure" && config != nil {
 				for _, saved := range config.Targets {
 					if !slices.Contains(args.Targets, saved) {
@@ -544,6 +550,9 @@ func validateMCPNames(names []string) error {
 		return errors.New("too many agent or skill names")
 	}
 	for _, name := range names {
+		if name == "all" {
+			return errors.New("MCP selections must name specific agents or skills; all is not supported")
+		}
 		if !mcpName.MatchString(name) {
 			return fmt.Errorf("invalid agent or skill name: %q", name)
 		}

@@ -444,6 +444,35 @@ func TestSetupStatusDetectsMissingAndDamagedBundle(t *testing.T) {
 	}
 }
 
+func TestSetupStatusDoesNotClaimInaccessibleOrMispointedReference(t *testing.T) {
+	data, _, codex := rulesTestHomes(t)
+	if code := runUserRules([]string{"install", "--target", "codex"}); code != 0 {
+		t.Fatal(code)
+	}
+	provider := filepath.Join(codex, "AGENTS.md")
+	core := filepath.Join(data, "ballast", "sdlc", "AGENTS.md")
+	if err := os.WriteFile(provider, []byte(rulesBlock("codex", filepath.Join(t.TempDir(), "AGENTS.md"))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	status := captureStdout(t, func() { printSetupStatus("codex", "missing-codex", "missing-ballast", nil) })
+	if !strings.Contains(status, "SDLC reference drifted") || strings.Contains(status, "SDLC reference configured") {
+		t.Fatalf("mispointed reference reported as configured: %s", status)
+	}
+	if _, err := os.Stat(core); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(provider); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(provider, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	status = captureStdout(t, func() { printSetupStatus("codex", "missing-codex", "missing-ballast", nil) })
+	if !strings.Contains(status, "SDLC reference inaccessible") || strings.Contains(status, "SDLC reference configured") {
+		t.Fatalf("inaccessible reference reported as configured: %s", status)
+	}
+}
+
 func TestSetupInstallsTwoAgentsWithoutTouchingCustomInstructions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake provider executables use POSIX shell")
@@ -1298,7 +1327,9 @@ func TestMCPRejectsUnsafeSelectionsBeforeInvokingInstaller(t *testing.T) {
 		{"too many targets", mcpToolArgs{Targets: []string{"claude", "codex", "gemini", "cursor", "opencode", "claude"}}},
 		{"unknown target", mcpToolArgs{Targets: []string{"private"}}},
 		{"path-like agent", mcpToolArgs{Targets: []string{"codex"}, Agents: []string{"../private"}}},
+		{"all agents sentinel", mcpToolArgs{Targets: []string{"codex"}, Agents: []string{"all"}}},
 		{"flag-like skill", mcpToolArgs{Targets: []string{"codex"}, Skills: []string{"--force"}}},
+		{"all skills reviewer bypass", mcpToolArgs{Targets: []string{"codex"}, Skills: []string{"all"}}},
 		{"invalid reviewer", mcpToolArgs{Targets: []string{"codex"}, Skills: []string{"github-pr-review-cycle"}, CodeReviewer: "skill:../private"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -1374,26 +1405,34 @@ func TestMCPExplicitEmptyAgentsInstallsSkillOnly(t *testing.T) {
 	}
 }
 
-func TestMCPExplicitEmptySkillsDoesNotInstallDefaults(t *testing.T) {
+func TestMCPRejectsSelectionsInstallerCannotRepresent(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	config := filepath.Join(root, ".rulesrc.json")
 	previous := mcpInvokeCLI
-	mcpInvokeCLI = func(_ string, args ...string) (string, error) {
-		if slices.Contains(args, "--skill") || !slices.Contains(args, "docs") {
-			t.Fatalf("explicit empty skills changed: %v", args)
-		}
-		return "ok", os.WriteFile(config, []byte(`{"targets":["codex"],"agents":["docs"],"skills":[],"taskSystem":"none"}`), 0o600)
+	mcpInvokeCLI = func(_ string, _ ...string) (string, error) {
+		t.Fatal("installer invoked for selection it cannot represent")
+		return "", nil
 	}
 	t.Cleanup(func() { mcpInvokeCLI = previous })
-	result, err := callBallastMCP("ballast_apply", mcpToolArgs{
+	_, err := callBallastMCP("ballast_apply", mcpToolArgs{
 		Root: root, Action: "install", Targets: []string{"codex"},
 		Agents: []string{"docs"}, Skills: []string{}, Confirm: true,
 	})
-	if err != nil || !strings.Contains(result, `"skills":[]`) {
-		t.Fatalf("agent-only install failed: %v %s", err, result)
+	if err == nil || !strings.Contains(err.Error(), "empty skills selection") {
+		t.Fatalf("empty skills selection silently used defaults: %v", err)
+	}
+	config := filepath.Join(root, ".rulesrc.json")
+	if err := os.WriteFile(config, []byte(`{"targets":["codex"],"agents":["docs"],"skills":["ballast-audit"],"taskSystem":"none"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = callBallastMCP("ballast_apply", mcpToolArgs{
+		Root: root, Action: "configure", Targets: []string{"codex"},
+		Agents: []string{}, Confirm: true, AllowExisting: true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "clearing saved agents") {
+		t.Fatalf("empty configured agents silently restored saved rules: %v", err)
 	}
 }
 
