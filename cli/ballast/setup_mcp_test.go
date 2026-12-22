@@ -459,6 +459,73 @@ func TestSetupInstallsTwoAgentsWithoutTouchingCustomInstructions(t *testing.T) {
 	}
 }
 
+func TestSetupReportsCodexOverrideShadowingWithoutEditingIt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake provider executable uses POSIX shell")
+	}
+	_, _, codex := rulesTestHomes(t)
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := os.MkdirAll(codex, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	override := filepath.Join(codex, "AGENTS.override.md")
+	custom := []byte("# Custom Codex override\n")
+	if err := os.WriteFile(override, custom, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setup := captureStdout(t, func() {
+		if code := runSetup([]string{"--target", "codex", "--no-mcp"}); code == 0 {
+			t.Fatal("setup hid a shadowing override")
+		}
+	})
+	if !strings.Contains(setup, "shadows the installed SDLC reference") {
+		t.Fatal(setup)
+	}
+	status := captureStdout(t, func() { _ = runSetup([]string{"--status", "--target", "codex"}) })
+	if !strings.Contains(status, "SDLC reference shadowed") || strings.Contains(status, "SDLC rules configured") {
+		t.Fatal(status)
+	}
+	if actual, err := os.ReadFile(override); err != nil || !bytes.Equal(actual, custom) {
+		t.Fatalf("custom override changed: %v", err)
+	}
+}
+
+func TestCodexOverrideClassificationHandlesIntegratedAndInvalidFiles(t *testing.T) {
+	data, _, codex := rulesTestHomes(t)
+	if err := os.MkdirAll(codex, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	override := filepath.Join(codex, "AGENTS.override.md")
+	if state, _, err := codexOverrideState(); err != nil || state != "missing" {
+		t.Fatalf("absent override = %q, %v", state, err)
+	}
+	if err := os.WriteFile(override, []byte("  \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if state, _, err := codexOverrideState(); err != nil || state != "missing" {
+		t.Fatalf("empty override = %q, %v", state, err)
+	}
+	if err := os.WriteFile(override, []byte("Read "+filepath.Join(data, "ballast", "sdlc", "AGENTS.md")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if state, _, err := codexOverrideState(); err != nil || state != "referenced" {
+		t.Fatalf("integrated override = %q, %v", state, err)
+	}
+	if err := os.Remove(override); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(override, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if state, _, err := codexOverrideState(); err != nil || state != "inaccessible" {
+		t.Fatalf("directory override = %q, %v", state, err)
+	}
+}
+
 func TestSetupRegistersBothProvidersAndRetriesIdempotently(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake provider executables use POSIX shell")
@@ -770,7 +837,7 @@ func TestMCPAllowsBackendLauncherLinksButRejectsWriteRedirects(t *testing.T) {
 	if err := os.Symlink("../ballast/index.js", filepath.Join(bin, "ballast-typescript")); err != nil {
 		t.Fatal(err)
 	}
-	if err := preflightMCPWrites(project); err != nil {
+	if err := preflightMCPWrites(project, []string{"codex"}); err != nil {
 		t.Fatalf("normal package launcher rejected: %v", err)
 	}
 	outside := filepath.Join(t.TempDir(), "outside")
@@ -780,7 +847,7 @@ func TestMCPAllowsBackendLauncherLinksButRejectsWriteRedirects(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(project, ".gitignore")); err != nil {
 		t.Fatal(err)
 	}
-	if err := preflightMCPWrites(project); err == nil || !strings.Contains(err.Error(), "symlink") {
+	if err := preflightMCPWrites(project, []string{"codex"}); err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Fatalf(".gitignore redirect accepted: %v", err)
 	}
 	if err := ensureGitignoreEntry(project, ".ballast/"); err == nil {
@@ -798,7 +865,7 @@ func TestMCPAllowsBackendLauncherLinksButRejectsWriteRedirects(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(project, ".ballast", "bin", "ballast-go")); err != nil {
 		t.Fatal(err)
 	}
-	if err := preflightMCPWrites(project); err == nil || !strings.Contains(err.Error(), "external backend symlink") {
+	if err := preflightMCPWrites(project, []string{"codex"}); err == nil || !strings.Contains(err.Error(), "external backend symlink") {
 		t.Fatalf("external backend executable link accepted: %v", err)
 	}
 }
@@ -1012,8 +1079,36 @@ func TestMCPPreflightRejectsExternalBackendBinDirectory(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(binParent, ".bin")); err != nil {
 		t.Fatal(err)
 	}
-	if err := preflightMCPWrites(root); err == nil || !strings.Contains(err.Error(), "symlink") {
+	if err := preflightMCPWrites(root, []string{"codex"}); err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Fatalf("external .bin directory accepted: %v", err)
+	}
+}
+
+func TestMCPInstallIgnoresUnselectedAgentSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires developer mode on Windows")
+	}
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unrelated := t.TempDir()
+	if err := os.Symlink(unrelated, filepath.Join(root, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	previous := mcpInvokeCLI
+	t.Cleanup(func() { mcpInvokeCLI = previous })
+	mcpInvokeCLI = func(_ string, args ...string) (string, error) {
+		if !slices.Contains(args, "codex") || slices.Contains(args, "claude") {
+			t.Fatalf("install crossed into unselected Claude target: %v", args)
+		}
+		return "ok", os.WriteFile(filepath.Join(root, ".rulesrc.json"), []byte(`{"targets":["codex"]}`), 0o600)
+	}
+	if _, err := callBallastMCP("ballast_apply", mcpToolArgs{Root: root, Action: "install", Targets: []string{"codex"}, Confirm: true}); err != nil {
+		t.Fatalf("unselected symlink blocked Codex install: %v", err)
+	}
+	if info, err := os.Lstat(filepath.Join(root, ".claude")); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("unselected custom surface changed: %v", err)
 	}
 }
 
@@ -1127,6 +1222,10 @@ func TestMCPAuditRedactsProviderPaths(t *testing.T) {
 	redacted := redactMCPAuditPaths(report)
 	if strings.Contains(redacted, "/private/") || !strings.Contains(redacted, "claude reference: missing") || !strings.Contains(redacted, "codex reference: configured (version dev)") || !strings.Contains(redacted, "codex discoverability: unknown") || !strings.Contains(redacted, "project security: partial") {
 		t.Fatalf("unexpected redaction: %q", redacted)
+	}
+	shadowed := redactMCPAuditPaths("codex discoverability: shadowed (AGENTS.override.md takes precedence: /private/codex/AGENTS.override.md)")
+	if strings.Contains(shadowed, "/private/") || !strings.Contains(shadowed, "codex discoverability: shadowed") {
+		t.Fatalf("shadowed override was concealed or path leaked: %s", shadowed)
 	}
 }
 

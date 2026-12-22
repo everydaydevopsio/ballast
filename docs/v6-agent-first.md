@@ -40,6 +40,8 @@ All tools take an absolute software project root. A nested path, relative path, 
 
 When selecting `github-pr-review-cycle`, provide `codeReviewer` explicitly unless the project already records one. Ballast never infers a reviewer. Configuring an additional target retains existing targets. A managed upgrade uses saved configuration even when repository discovery reaches its scan bound; inspect and plan disclose incomplete discovery. Repository repair and upgrade install only backends selected by the saved languages, while an unconfigured `doctor --fix` remains an all-backend recovery command.
 
+Codex gives `AGENTS.override.md` precedence over `AGENTS.md`. If a nonempty override omits the shared Ballast reference, `ballast setup` and `setup --status` report the reference as shadowed and preserve the override for manual integration. A managed reference in `AGENTS.md` alone is not evidence that Codex loaded the rules.
+
 `ballast_apply` rejects symlinks in managed project surfaces and accepts no arbitrary shell command. The `confirm` argument records the agent's claim of user or policy authorization; the provider's tool permission prompt and the user's instructions remain the real approval boundary. The tool does not merge, push, deploy, publish, or install user configuration. It does not return subprocess logs on failure, reducing accidental disclosure; the user can run the reported CLI command locally for details. A successful command still needs `ballast_inspect`, `ballast_audit`, repository tests, and review of the diff. Dependency installation by the CLI can contact configured package registries and execute their scripts; no Ballast tool sends project content or telemetry to Ballast.
 
 ## Migration and verification

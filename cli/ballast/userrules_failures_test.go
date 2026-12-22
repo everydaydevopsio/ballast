@@ -97,3 +97,48 @@ func TestUserRulesRemoveKeepsBundleWhenProviderPathBecomesDirectory(t *testing.T
 		t.Fatalf("shared bundle was removed after provider failure: %v", err)
 	}
 }
+
+func TestUserRulesRemovePreservesDriftedAndUnrelatedProviderPaths(t *testing.T) {
+	for _, kind := range []string{"drifted", "symlink"} {
+		t.Run(kind, func(t *testing.T) {
+			data, _, codex := rulesTestHomes(t)
+			if code := runUserRulesForTargets([]string{"install"}, []string{"codex"}); code != 0 {
+				t.Fatal(code)
+			}
+			provider := filepath.Join(codex, "AGENTS.md")
+			if kind == "drifted" {
+				body, err := os.ReadFile(provider)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(provider, append(body, []byte("\ncustom note")...), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				body, _ = os.ReadFile(provider)
+				if err := os.WriteFile(provider, []byte(strings.Replace(string(body), "checksum=", "edited=", 1)), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := os.Remove(provider); err != nil {
+					t.Fatal(err)
+				}
+				unrelated := filepath.Join(t.TempDir(), "custom.md")
+				if err := os.WriteFile(unrelated, []byte("custom instruction"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(unrelated, provider); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			}
+			if code := runUserRulesForTargets([]string{"remove"}, []string{"codex"}); code == 0 {
+				t.Fatal("unsafe provider state was removed")
+			}
+			if _, err := os.Lstat(provider); err != nil {
+				t.Fatalf("custom provider path changed: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(data, "ballast", "sdlc", "AGENTS.md")); err != nil {
+				t.Fatalf("shared bundle removed after provider failure: %v", err)
+			}
+		})
+	}
+}

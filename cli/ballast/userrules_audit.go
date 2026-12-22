@@ -76,9 +76,16 @@ func auditUserRules(dir string) int {
 			referenceIssues++
 		}
 		if target == "codex" {
-			override := filepath.Join(filepath.Dir(path), "AGENTS.override.md")
-			if info, err := os.Stat(override); err == nil && info.Size() > 0 {
-				fmt.Printf("codex discoverability: unknown (AGENTS.override.md takes precedence: %s)\n", override)
+			overrideState, override, overrideErr := codexOverrideState()
+			switch {
+			case overrideState == "shadowing":
+				fmt.Printf("codex discoverability: shadowed (AGENTS.override.md takes precedence; integrate the shared reference manually: %s)\n", override)
+				referenceIssues++
+			case overrideState == "referenced":
+				fmt.Printf("codex discoverability: unknown (AGENTS.override.md takes precedence; provider loading unverified: %s)\n", override)
+			case overrideErr != nil || overrideState == "inaccessible":
+				fmt.Println("codex discoverability: unknown (AGENTS.override.md inaccessible)")
+				referenceIssues++
 			}
 		}
 	}

@@ -51,6 +51,16 @@ func runSetup(args []string) int {
 			failures++
 			continue
 		}
+		if target == "codex" {
+			state, _, overrideErr := codexOverrideState()
+			if state == "shadowing" {
+				fmt.Println("codex: AGENTS.override.md shadows the installed SDLC reference; integrate it manually before claiming guidance is loaded")
+				failures++
+			} else if overrideErr != nil || state == "inaccessible" {
+				fmt.Println("codex: AGENTS.override.md is inaccessible; SDLC loading is unknown")
+				failures++
+			}
+		}
 		if code := runUserSkill([]string{"install", "--target", target}); code != 0 {
 			fmt.Printf("%s: management skill preserved or failed; review it, then rerun setup\n", target)
 			failures++
@@ -170,6 +180,14 @@ func printSetupStatus(target, cli, executable string, launcherErr error) {
 		if referenceState == "configured" {
 			if dir, err := userRulesDir(); err != nil || !strings.Contains(string(data), rulesBlock(target, filepath.Join(dir, "AGENTS.md"))) {
 				referenceState = "drifted"
+			}
+		}
+		if target == "codex" {
+			overrideState, _, overrideErr := codexOverrideState()
+			if overrideState == "shadowing" && referenceState == "configured" {
+				referenceState = "shadowed by AGENTS.override.md; integrate it manually"
+			} else if overrideErr != nil || overrideState == "inaccessible" {
+				referenceState = "unknown (AGENTS.override.md inaccessible)"
 			}
 		}
 		fmt.Printf("%s: SDLC reference %s\n", target, referenceState)

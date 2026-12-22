@@ -339,9 +339,6 @@ func callBallastMCPContext(ctx context.Context, name string, args mcpToolArgs) (
 		if !args.Confirm {
 			return "", errors.New("write refused: confirm must be true after user or policy authorization")
 		}
-		if err := preflightMCPWrites(root); err != nil {
-			return "", err
-		}
 		if args.Action == "install" && config != nil {
 			return "", errors.New("repository already has .rulesrc.json; use upgrade or configure")
 		}
@@ -465,6 +462,9 @@ func callBallastMCPContext(ctx context.Context, name string, args mcpToolArgs) (
 		if args.Action == "upgrade" {
 			writeTargets = config.Targets
 		}
+		if err := preflightMCPWrites(root, writeTargets); err != nil {
+			return "", err
+		}
 		if err := preflightMCPWritableTargets(root, writeTargets); err != nil {
 			return "", err
 		}
@@ -508,7 +508,11 @@ func redactMCPAuditPaths(report string) string {
 				lines[i] = line[:start] + " (provider path withheld)"
 			}
 		} else if strings.HasPrefix(line, "codex discoverability:") {
-			lines[i] = "codex discoverability: unknown (AGENTS.override.md takes precedence; provider path withheld)"
+			if strings.Contains(line, "shadowed") {
+				lines[i] = "codex discoverability: shadowed (AGENTS.override.md takes precedence; manual integration needed; provider path withheld)"
+			} else {
+				lines[i] = "codex discoverability: unknown (AGENTS.override.md takes precedence or is inaccessible; provider path withheld)"
+			}
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -623,8 +627,18 @@ func preflightMCPWritableTargets(root string, targets []string) error {
 	return nil
 }
 
-func preflightMCPWrites(root string) error {
-	for _, name := range []string{".rulesrc.json", ".gitignore", ".ballast", ".claude", ".codex", ".cursor", ".gemini", ".opencode", "AGENTS.md", "CLAUDE.md", "GEMINI.md"} {
+func preflightMCPWrites(root string, targets []string) error {
+	names := []string{".rulesrc.json", ".gitignore", ".ballast"}
+	for _, target := range targets {
+		if !slices.Contains(supportedTargets, target) {
+			return fmt.Errorf("unsupported target: %s", target)
+		}
+		names = append(names, "."+target)
+		if target == "claude" || target == "codex" || target == "gemini" {
+			names = append(names, filepath.Base(supportFilePath(root, target)))
+		}
+	}
+	for _, name := range uniqueStrings(names) {
 		path := filepath.Join(root, name)
 		info, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {

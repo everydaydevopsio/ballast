@@ -259,6 +259,41 @@ func rulesProviderPath(target string) (string, error) {
 	return filepath.Join(base, name), nil
 }
 
+// Codex prefers AGENTS.override.md over AGENTS.md. Keep this separate from
+// reference integrity: a valid managed block may still be undiscoverable.
+func codexOverrideState() (string, string, error) {
+	provider, err := rulesProviderPath("codex")
+	if err != nil {
+		return "unknown", "", err
+	}
+	path := filepath.Join(filepath.Dir(provider), "AGENTS.override.md")
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "missing", path, nil
+	}
+	if err != nil {
+		return "unknown", path, err
+	}
+	if !info.Mode().IsRegular() {
+		return "inaccessible", path, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "inaccessible", path, err
+	}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return "missing", path, nil
+	}
+	dir, err := userRulesDir()
+	if err != nil {
+		return "unknown", path, err
+	}
+	if strings.Contains(string(data), rulesBegin) || strings.Contains(string(data), filepath.Join(dir, "AGENTS.md")) {
+		return "referenced", path, nil
+	}
+	return "shadowing", path, nil
+}
+
 func readRulesReferences(dir string) (rulesReferences, bool, error) {
 	path := filepath.Join(dir, rulesReferencesName)
 	info, err := os.Lstat(path)

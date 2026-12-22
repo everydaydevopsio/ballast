@@ -50,6 +50,13 @@ func TestUserRulesReferenceIntegrityAndVersionPolicy(t *testing.T) {
 	for _, test := range []struct {
 		name, content, want string
 	}{
+		{"orphan end", rulesEnd, "drifted"},
+		{"orphan begin", rulesBegin, "drifted"},
+		{"missing end", strings.Replace(block, rulesEnd, "", 1), "drifted"},
+		{"duplicate end", block + rulesEnd, "drifted"},
+		{"missing marker terminator", strings.Replace(block, "-->", "--", 1), "drifted"},
+		{"missing body newline", strings.Replace(block, "-->\n", "-->", 1), "drifted"},
+		{"missing version", strings.Replace(block, "version=9.9.9 ", "", 1), "drifted"},
 		{"duplicate marker", block + "\n" + block, "drifted"},
 		{"edited import", strings.Replace(block, "@"+claudeImportPath(core, runtime.GOOS == "windows"), "@/unrelated", 1), "drifted"},
 		{"newer version", strings.Replace(block, "version=9.9.9", "version=10.0.0", 1), "newer"},
@@ -132,6 +139,24 @@ func TestUserRulesStatusIncludesSharedBundleIntegrity(t *testing.T) {
 	status = captureStdout(t, func() { _ = run([]string{"user-rules", "status"}) })
 	if strings.Contains(status, "claude: configured") || strings.Contains(status, "codex: configured") || !strings.Contains(status, "shared bundle drifted") {
 		t.Fatal(status)
+	}
+}
+
+func TestUserRulesStatusDoesNotTrustUnreadableBundleEntry(t *testing.T) {
+	data, _, _ := rulesTestHomes(t)
+	if code := runUserRules([]string{"install"}); code != 0 {
+		t.Fatal(code)
+	}
+	core := filepath.Join(data, "ballast", "sdlc", "AGENTS.md")
+	if err := os.Remove(core); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(core, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	status := captureStdout(t, func() { _ = runUserRules([]string{"status"}) })
+	if !strings.Contains(status, "shared bundle inaccessible") || strings.Contains(status, "claude: configured") || strings.Contains(status, "codex: configured") {
+		t.Fatalf("inaccessible guidance was reported as configured: %s", status)
 	}
 }
 
@@ -551,7 +576,7 @@ func TestUserRulesAuditGenericAndProjectGaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	output = captureStdout(t, func() { run([]string{"user-rules", "audit"}) })
-	if !strings.Contains(output, "codex discoverability: unknown (AGENTS.override.md takes precedence") {
+	if !strings.Contains(output, "codex discoverability: shadowed (AGENTS.override.md takes precedence") {
 		t.Fatal(output)
 	}
 	project := t.TempDir()
