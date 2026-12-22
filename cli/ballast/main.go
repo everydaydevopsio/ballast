@@ -679,6 +679,8 @@ func printUsage() {
 	fmt.Println("  ballast update")
 	fmt.Println("  ballast user-skill install")
 	fmt.Println("  ballast user-rules install")
+	fmt.Println("  ballast user-rules remove --target codex")
+	fmt.Println("  ballast user-rules audit --no-provider-paths")
 	fmt.Println("  ballast upgrade")
 	fmt.Println("  ballast upgrade --patch")
 	fmt.Println("  ballast upgrade --force")

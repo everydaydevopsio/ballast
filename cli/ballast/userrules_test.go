@@ -215,6 +215,57 @@ func TestUserRulesRemovalRetainsCodexOverrideReferenceForms(t *testing.T) {
 	}
 }
 
+func TestAuditClassifiesInaccessibleNewerAndMispointedGuidance(t *testing.T) {
+	for _, scenario := range []string{"bundle directory", "newer bundle", "wrong core", "unreadable provider"} {
+		t.Run(scenario, func(t *testing.T) {
+			data, _, codex := rulesTestHomes(t)
+			if scenario == "unreadable provider" && (runtime.GOOS == "windows" || os.Geteuid() == 0) {
+				t.Skip("permission fixture requires non-root Unix")
+			}
+			if code := runUserRules([]string{"install", "--target", "codex"}); code != 0 {
+				t.Fatal(code)
+			}
+			core := filepath.Join(data, "ballast", "sdlc", "AGENTS.md")
+			provider := filepath.Join(codex, "AGENTS.md")
+			switch scenario {
+			case "bundle directory":
+				if err := os.Remove(core); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(core, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			case "newer bundle":
+				body, err := os.ReadFile(core)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(core, []byte(strings.Replace(string(body), "version=9.9.9", "version=10.0.0", 1)), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case "wrong core":
+				if err := os.WriteFile(provider, []byte(rulesBlock("codex", filepath.Join(t.TempDir(), "AGENTS.md"))), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case "unreadable provider":
+				if err := os.Chmod(provider, 0o000); err != nil {
+					t.Fatal(err)
+				}
+			}
+			report := captureStdout(t, func() { _ = runUserRules([]string{"audit"}) })
+			want := map[string]string{
+				"bundle directory":    "bundle AGENTS.md: inaccessible",
+				"newer bundle":        "bundle AGENTS.md: newer",
+				"wrong core":          "codex reference: drifted",
+				"unreadable provider": "codex reference: inaccessible",
+			}[scenario]
+			if !strings.Contains(report, want) {
+				t.Fatalf("audit missed %s: %s", scenario, report)
+			}
+		})
+	}
+}
+
 func TestUserRulesLegacyRelativeRegistryRetainsBundle(t *testing.T) {
 	data, _, _ := rulesTestHomes(t)
 	dir := filepath.Join(data, "ballast", "sdlc")

@@ -254,6 +254,10 @@ func TestUserRulesStatusDetectsLegacyLinkAndWrongCore(t *testing.T) {
 		if !strings.Contains(status, "legacy dotfiles link") || strings.Contains(status, "configured") {
 			t.Fatalf("legacy reference was trusted: %s", status)
 		}
+		audit := captureStdout(t, func() { _ = runUserRules([]string{"audit"}) })
+		if !strings.Contains(audit, "codex reference: outdated (legacy dotfiles link)") {
+			t.Fatalf("audit missed legacy reference: %s", audit)
+		}
 	})
 	t.Run("wrong shared core", func(t *testing.T) {
 		_, _, codex := rulesTestHomes(t)
@@ -317,6 +321,10 @@ func TestUserRulesStatusRefusesInvalidProviderHomesAndUnreadableInstructions(t *
 		t.Setenv("CODEX_HOME", "relative-codex-home")
 		if code := runUserRules([]string{"status", "--target", "codex"}); code == 0 {
 			t.Fatal("relative provider home accepted")
+		}
+		audit := captureStdout(t, func() { _ = runUserRules([]string{"audit"}) })
+		if !strings.Contains(audit, "codex reference: inaccessible") {
+			t.Fatalf("audit trusted relative provider home: %s", audit)
 		}
 	})
 	t.Run("file home", func(t *testing.T) {

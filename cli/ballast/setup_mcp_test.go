@@ -1246,6 +1246,63 @@ func TestMCPReviewSkillRequiresExplicitReviewer(t *testing.T) {
 	}
 }
 
+func TestMCPRejectsUnsafeSelectionsBeforeInvokingInstaller(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	previous := mcpInvokeCLI
+	mcpInvokeCLI = func(_ string, _ ...string) (string, error) {
+		t.Fatal("installer invoked for invalid selection")
+		return "", nil
+	}
+	t.Cleanup(func() { mcpInvokeCLI = previous })
+	for _, test := range []struct {
+		name string
+		args mcpToolArgs
+	}{
+		{"too many targets", mcpToolArgs{Targets: []string{"claude", "codex", "gemini", "cursor", "opencode", "claude"}}},
+		{"unknown target", mcpToolArgs{Targets: []string{"private"}}},
+		{"path-like agent", mcpToolArgs{Targets: []string{"codex"}, Agents: []string{"../private"}}},
+		{"flag-like skill", mcpToolArgs{Targets: []string{"codex"}, Skills: []string{"--force"}}},
+		{"invalid reviewer", mcpToolArgs{Targets: []string{"codex"}, Skills: []string{"github-pr-review-cycle"}, CodeReviewer: "skill:../private"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			args := test.args
+			args.Root, args.Action, args.Confirm = root, "install", true
+			if _, err := callBallastMCP("ballast_apply", args); err == nil {
+				t.Fatal("unsafe selection accepted")
+			}
+			if _, err := os.Lstat(filepath.Join(root, ".rulesrc.json")); !os.IsNotExist(err) {
+				t.Fatalf("rejected selection wrote config: %v", err)
+			}
+		})
+	}
+}
+
+func TestMCPConfigurePreservesSavedReviewer(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(root, ".rulesrc.json")
+	if err := os.WriteFile(config, []byte(`{"targets":["codex"],"agents":["docs"],"skills":["github-pr-review-cycle"],"codeReviewer":"bosun","taskSystem":"none"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	previous := mcpInvokeCLI
+	mcpInvokeCLI = func(_ string, args ...string) (string, error) {
+		if !slices.Contains(args, "claude,codex") || !slices.Contains(args, "bosun") {
+			t.Fatalf("configure discarded saved target or reviewer: %v", args)
+		}
+		return "ok", os.WriteFile(config, []byte(`{"targets":["claude","codex"],"agents":["docs"],"skills":["github-pr-review-cycle"],"codeReviewer":"bosun","taskSystem":"none"}`), 0o600)
+	}
+	t.Cleanup(func() { mcpInvokeCLI = previous })
+	result, err := callBallastMCP("ballast_apply", mcpToolArgs{Root: root, Action: "configure", Targets: []string{"claude"}, Confirm: true, AllowExisting: true})
+	if err != nil || !strings.Contains(result, `"codeReviewer":"bosun"`) || !strings.Contains(result, `"targets":["claude","codex"]`) {
+		t.Fatalf("saved reviewer omitted from result: %v %s", err, result)
+	}
+}
+
 func TestMCPRejectsNestedGitModuleRoot(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
