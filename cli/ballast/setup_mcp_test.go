@@ -1280,6 +1280,39 @@ func TestMCPRejectsUnsafeSelectionsBeforeInvokingInstaller(t *testing.T) {
 	}
 }
 
+func TestMCPApplyPreflightsSelectedSurfaceBeforeInstaller(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "repo with spaces")
+	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A provider sandbox can expose an instruction surface as a file while
+	// refusing directory creation. Detect this before any backend writes.
+	blocked := filepath.Join(root, ".codex")
+	if err := os.WriteFile(blocked, []byte("custom provider content\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	previous := mcpInvokeCLI
+	mcpInvokeCLI = func(_ string, _ ...string) (string, error) {
+		t.Fatal("installer invoked before selected surface write check")
+		return "", nil
+	}
+	t.Cleanup(func() { mcpInvokeCLI = previous })
+	_, err := callBallastMCP("ballast_apply", mcpToolArgs{
+		Root: root, Action: "install", Targets: []string{"codex"},
+		Confirm: true, AllowExisting: true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "surface is not writable") {
+		t.Fatalf("blocked selected surface was accepted: %v", err)
+	}
+	content, err := os.ReadFile(blocked)
+	if err != nil || string(content) != "custom provider content\n" {
+		t.Fatalf("custom provider content changed: %q, %v", content, err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".rulesrc.json")); !os.IsNotExist(err) {
+		t.Fatalf("failed preflight left project config: %v", err)
+	}
+}
+
 func TestMCPConfigurePreservesSavedReviewer(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {

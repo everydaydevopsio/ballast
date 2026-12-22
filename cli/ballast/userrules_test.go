@@ -266,6 +266,50 @@ func TestAuditClassifiesInaccessibleNewerAndMispointedGuidance(t *testing.T) {
 	}
 }
 
+func TestPathFreeAuditDistinguishesCodexOverrideDiscoverability(t *testing.T) {
+	for _, scenario := range []struct {
+		name, body, want string
+	}{
+		{"shadowed", "Custom instructions without the shared reference.\n", "codex discoverability: shadowed"},
+		{"referenced", "", "codex discoverability: unknown"},
+		{"inaccessible", "", "codex discoverability: unknown (AGENTS.override.md inaccessible)"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			data, _, codex := rulesTestHomes(t)
+			if code := runUserRules([]string{"install", "--target", "codex"}); code != 0 {
+				t.Fatal(code)
+			}
+			core := filepath.Join(data, "ballast", "sdlc", "AGENTS.md")
+			override := filepath.Join(codex, "AGENTS.override.md")
+			switch scenario.name {
+			case "referenced":
+				if err := os.WriteFile(override, []byte("Read "+core+" for software work.\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case "inaccessible":
+				if err := os.Mkdir(override, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if err := os.WriteFile(override, []byte(scenario.body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			report := captureStdout(t, func() {
+				if code := runUserRules([]string{"audit", "--no-provider-paths"}); code != 0 {
+					t.Fatalf("audit returned %d", code)
+				}
+			})
+			if !strings.Contains(report, scenario.want) || strings.Contains(report, codex) {
+				t.Fatalf("incorrect or path-leaking %s report: %s", scenario.name, report)
+			}
+			if !strings.Contains(report, "observed-compliance: unknown") {
+				t.Fatalf("configuration was misreported as compliance: %s", report)
+			}
+		})
+	}
+}
+
 func TestUserRulesLegacyRelativeRegistryRetainsBundle(t *testing.T) {
 	data, _, _ := rulesTestHomes(t)
 	dir := filepath.Join(data, "ballast", "sdlc")
