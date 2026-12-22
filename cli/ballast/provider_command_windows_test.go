@@ -12,11 +12,11 @@ import (
 )
 
 func TestProviderCommandWindowsBatchLaunchWithSpaces(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "provider with spaces")
+	dir := filepath.Join(t.TempDir(), "provider with spaces (x86)")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	launcher := filepath.Join(dir, "ballast candidate.exe")
+	launcher := filepath.Join(dir, "ballast candidate (x86).exe")
 	for _, ext := range []string{".cmd", ".bat"} {
 		path := filepath.Join(dir, "claude agent"+ext)
 		if err := os.WriteFile(path, []byte("@echo off\r\necho [1:%~1][2:%~2][3:%~3][4:%~4][5:%~5][6:%~6][7:%~7][8:%~8]\r\n"), 0o600); err != nil {

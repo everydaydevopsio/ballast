@@ -38,6 +38,8 @@ All tools take an absolute software project root. A nested path, relative path, 
 | `ballast_audit` | Run the existing read-only SDLC/security mapping audit; reports unknown provider compliance |
 | `ballast_apply` | Call existing wrapper `install` or `upgrade --patch` with validated args; requires `confirm=true`, and `allowExisting=true` for an explicit patch of existing project files |
 
+When selecting `github-pr-review-cycle`, provide `codeReviewer` explicitly unless the project already records one. Ballast never infers a reviewer. Configuring an additional target retains existing targets. A managed upgrade uses saved configuration even when repository discovery reaches its scan bound; inspect and plan disclose incomplete discovery. Repository repair and upgrade install only backends selected by the saved languages, while an unconfigured `doctor --fix` remains an all-backend recovery command.
+
 `ballast_apply` rejects symlinks in managed project surfaces and accepts no arbitrary shell command. The `confirm` argument records the agent's claim of user or policy authorization; the provider's tool permission prompt and the user's instructions remain the real approval boundary. The tool does not merge, push, deploy, publish, or install user configuration. It does not return subprocess logs on failure, reducing accidental disclosure; the user can run the reported CLI command locally for details. A successful command still needs `ballast_inspect`, `ballast_audit`, repository tests, and review of the diff. Dependency installation by the CLI can contact configured package registries and execute their scripts; no Ballast tool sends project content or telemetry to Ballast.
 
 ## Migration and verification

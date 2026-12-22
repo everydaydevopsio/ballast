@@ -1368,8 +1368,10 @@ func runDoctorFix(root string, selectedLanguage language, patch bool, force bool
 }
 
 func runDoctorFixWithVersion(root string, selectedLanguage language, patch bool, force bool, desiredVersion string) int {
-	if exitCode := installCLIs(selectedLanguage, desiredVersion); exitCode != 0 {
-		return exitCode
+	for _, backend := range doctorFixBackends(root, selectedLanguage) {
+		if exitCode := installCLIs(backend, desiredVersion); exitCode != 0 {
+			return exitCode
+		}
 	}
 	if !fileExists(filepath.Join(root, ".rulesrc.json")) {
 		return 0
@@ -1414,6 +1416,15 @@ func runDoctorFixWithVersion(root string, selectedLanguage language, patch bool,
 		}
 	}
 	return 0
+}
+
+func doctorFixBackends(root string, selectedLanguage language) []language {
+	if selectedLanguage != "" {
+		return []language{selectedLanguage}
+	}
+	// A configured repair or upgrade needs only its selected backends. An
+	// unconfigured doctor run retains the all-backend recovery behavior.
+	return configuredDoctorBackendLanguages(root)
 }
 
 // sourceModeInstall reports whether backends should be built from a local

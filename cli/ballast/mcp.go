@@ -33,6 +33,7 @@ type mcpToolArgs struct {
 	Targets       []string `json:"targets"`
 	Agents        []string `json:"agents"`
 	Skills        []string `json:"skills"`
+	CodeReviewer  string   `json:"codeReviewer"`
 	TaskSystem    string   `json:"taskSystem"`
 	Deployment    string   `json:"deploymentModel"`
 	Confirm       bool     `json:"confirm"`
@@ -221,6 +222,7 @@ func ballastMCPTools() []map[string]any {
 		"targets":         map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": supportedTargets}},
 		"agents":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 		"skills":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"codeReviewer":    map[string]any{"type": "string", "description": "Explicit reviewer for github-pr-review-cycle: copilot, bosun, or skill:<name>; preserves an existing reviewer when omitted"},
 		"taskSystem":      map[string]any{"type": "string", "enum": []string{"none", "github", "jira", "linear"}},
 		"deploymentModel": map[string]any{"type": "string", "enum": []string{"none", "kubernetes", "serverless", "docker", "hosted", "server"}},
 		"confirm":         map[string]any{"type": "boolean", "description": "True only when this repository change was authorized by the user or an applicable policy"},
@@ -267,6 +269,9 @@ func callBallastMCPContext(ctx context.Context, name string, args mcpToolArgs) (
 		summary["agents"] = config.Agents
 		summary["skills"] = config.Skills
 		summary["taskSystem"] = config.TaskSystem
+		if config.CodeReviewer != "" {
+			summary["codeReviewer"] = config.CodeReviewer
+		}
 	}
 	if name == "ballast_status" {
 		returnJSON, err := json.Marshal(summary)
@@ -405,6 +410,19 @@ func callBallastMCPContext(ctx context.Context, name string, args mcpToolArgs) (
 			if err := validateMCPNames(skills); err != nil {
 				return "", err
 			}
+			reviewer := args.CodeReviewer
+			if reviewer == "" && config != nil {
+				reviewer = config.CodeReviewer
+			}
+			if reviewer != "" {
+				reviewer, err = parseCodeReviewerFlag([]string{"--code-reviewer", reviewer})
+				if err != nil {
+					return "", err
+				}
+			}
+			if reviewer == "" && slices.Contains(skills, "github-pr-review-cycle") {
+				return "", errors.New("select codeReviewer when adding github-pr-review-cycle; reviewer cannot be inferred")
+			}
 			taskSystem := args.TaskSystem
 			if taskSystem == "" && config != nil {
 				taskSystem = config.TaskSystem
@@ -431,6 +449,9 @@ func callBallastMCPContext(ctx context.Context, name string, args mcpToolArgs) (
 			}
 			if len(skills) > 0 {
 				command = append(command, "--skill", strings.Join(skills, ","))
+			}
+			if reviewer != "" {
+				command = append(command, "--code-reviewer", reviewer)
 			}
 		case "upgrade":
 			if !args.AllowExisting {
@@ -461,6 +482,9 @@ func callBallastMCPContext(ctx context.Context, name string, args mcpToolArgs) (
 		summary["agents"] = updated.Agents
 		summary["skills"] = updated.Skills
 		summary["taskSystem"] = updated.TaskSystem
+		if updated.CodeReviewer != "" {
+			summary["codeReviewer"] = updated.CodeReviewer
+		}
 		for _, target := range updated.Targets {
 			path := targetRulesRoot(root, target)
 			if target == "claude" || target == "codex" || target == "gemini" {
@@ -634,7 +658,7 @@ func preflightMCPWrites(root string) error {
 	// Backend package managers create legitimate links within node_modules and
 	// virtual environments. Check only directories that Ballast itself creates
 	// or writes through; do not reject package-managed executable links.
-	for _, name := range []string{".ballast/bin", ".ballast/tools", ".ballast/tools/typescript", ".ballast/tools/typescript/node_modules", ".ballast/tools/python"} {
+	for _, name := range []string{".ballast/bin", ".ballast/tools", ".ballast/tools/typescript", ".ballast/tools/typescript/node_modules", ".ballast/tools/typescript/node_modules/.bin", ".ballast/tools/python"} {
 		path := filepath.Join(root, filepath.FromSlash(name))
 		info, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -656,8 +680,8 @@ func preflightMCPWrites(root string) error {
 		if err != nil {
 			return err
 		}
-		if info.Mode()&os.ModeSymlink == 0 {
-			continue
+		if !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+			return fmt.Errorf("write refused through non-file backend launcher: %s", name)
 		}
 		real, err := filepath.EvalSymlinks(path)
 		if err != nil {

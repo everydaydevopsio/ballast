@@ -26,7 +26,7 @@ func providerCommand(ctx context.Context, cli string, args ...string) (*exec.Cmd
 	}
 	parts := append([]string{cli}, args...)
 	for i, part := range parts {
-		if strings.ContainsAny(part, "\"%!=^&|<>()\r\n") {
+		if strings.ContainsAny(part, "\"%!=^&|<>\r\n") {
 			return nil, fmt.Errorf("unsupported character in provider command argument %d", i)
 		}
 		parts[i] = `"` + part + `"`

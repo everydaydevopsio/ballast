@@ -18,6 +18,22 @@ import (
 	"testing"
 )
 
+func TestDoctorFixUsesOnlyConfiguredBackends(t *testing.T) {
+	root := t.TempDir()
+	if got := doctorFixBackends(root, ""); !slices.Equal(got, installableBackendLanguages) {
+		t.Fatalf("unconfigured recovery backends = %v", got)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".rulesrc.json"), []byte(`{"languages":["go","ansible"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := doctorFixBackends(root, ""); !slices.Equal(got, []language{langGo}) {
+		t.Fatalf("Go project required unrelated backend downloads: %v", got)
+	}
+	if got := doctorFixBackends(root, langPython); !slices.Equal(got, []language{langPython}) {
+		t.Fatalf("explicit backend selection lost: %v", got)
+	}
+}
+
 func TestRunVersionSkipsLanguageDetection(t *testing.T) {
 	t.Run("plain version flag", func(t *testing.T) {
 		output := captureStdout(t, func() {
@@ -1178,18 +1194,15 @@ func TestRunDoctorFixUsesConfigVersionForBackendInstallsInsideSourceCheckout(t *
 		}
 	})
 
-	if len(commands) != 2 {
-		t.Fatalf("expected install commands for the package-manager backends, got %#v", commands)
+	if len(commands) != 1 {
+		t.Fatalf("expected only the configured TypeScript backend install, got %#v", commands)
 	}
 	if got := strings.Join(commands[0], " "); got != "npm install --prefix "+filepath.Join(root, ".ballast", "tools", "typescript")+" @everydaydevopsio/ballast@5.0.5" {
 		t.Fatalf("expected doctor fix to pin typescript backend to config version, got %q", got)
 	}
-	if got := strings.Join(commands[1], " "); got != "env UV_TOOL_DIR="+filepath.Join(root, ".ballast", "tools", "python")+" UV_TOOL_BIN_DIR="+filepath.Join(root, ".ballast", "bin")+" uv tool install --reinstall --from https://github.com/everydaydevopsio/ballast/releases/download/v5.0.5/ballast_python-5.0.5-py3-none-any.whl ballast-python" {
-		t.Fatalf("expected doctor fix to pin python backend to config version, got %q", got)
-	}
 	got := strings.Join(requestedPaths(), " ")
-	if !strings.Contains(got, "/v5.0.5/ballast-go_5.0.5_") {
-		t.Fatalf("expected doctor fix to pin go backend to config version, got %q", got)
+	if got != "" {
+		t.Fatalf("doctor fix fetched an unrelated Go backend: %q", got)
 	}
 	// A pinned release must come from the published archive even inside a
 	// source checkout, never from a local source build.
@@ -1292,8 +1305,8 @@ func TestRunUpgradeUpdatesConfigVersionAndInstallsMatchingBackends(t *testing.T)
 		t.Fatalf("expected upgrade to rewrite ballastVersion to 5.0.6, got %#v", config)
 	}
 	commands = assertTypeScriptSourceBuild(t, commands, root, root)
-	if len(commands) != 2 {
-		t.Fatalf("expected upgrade to install all backends, got %#v", commands)
+	if len(commands) != 0 {
+		t.Fatalf("upgrade installed unrelated backends, got %#v", commands)
 	}
 	if got := strings.Join(invocation.Args, " "); !strings.Contains(got, "install --yes") {
 		t.Fatalf("expected upgrade to refresh config via install --yes, got %q", got)

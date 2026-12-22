@@ -996,6 +996,60 @@ func TestMCPManagedUpgradeSurvivesDiscoveryLimit(t *testing.T) {
 	}
 }
 
+func TestMCPPreflightRejectsExternalBackendBinDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires developer mode on Windows; the path check is platform independent")
+	}
+	root := t.TempDir()
+	outside := t.TempDir()
+	binParent := filepath.Join(root, ".ballast", "tools", "typescript", "node_modules")
+	if err := os.MkdirAll(binParent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "ballast-typescript"), []byte("external"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(binParent, ".bin")); err != nil {
+		t.Fatal(err)
+	}
+	if err := preflightMCPWrites(root); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("external .bin directory accepted: %v", err)
+	}
+}
+
+func TestMCPReviewSkillRequiresExplicitReviewer(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	previous := mcpInvokeCLI
+	t.Cleanup(func() { mcpInvokeCLI = previous })
+	called := false
+	mcpInvokeCLI = func(_ string, args ...string) (string, error) {
+		called = true
+		if !slices.Contains(args, "bosun") || !slices.Contains(args, "--code-reviewer") {
+			t.Fatalf("explicit reviewer was not forwarded: %v", args)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".rulesrc.json"), []byte(`{"targets":["codex"],"skills":["github-pr-review-cycle"],"codeReviewer":"bosun"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return "ok", nil
+	}
+	args := mcpToolArgs{Root: root, Action: "install", Targets: []string{"codex"}, Skills: []string{"github-pr-review-cycle"}, Confirm: true}
+	if _, err := callBallastMCP("ballast_apply", args); err == nil || !strings.Contains(err.Error(), "select codeReviewer") {
+		t.Fatalf("reviewer was inferred without evidence: %v", err)
+	}
+	args.CodeReviewer = "skill:../other"
+	if _, err := callBallastMCP("ballast_apply", args); err == nil || !strings.Contains(err.Error(), "invalid --code-reviewer") {
+		t.Fatalf("unsafe reviewer was accepted: %v", err)
+	}
+	args.CodeReviewer = "bosun"
+	result, err := callBallastMCP("ballast_apply", args)
+	if err != nil || !called || !strings.Contains(result, `"codeReviewer":"bosun"`) {
+		t.Fatalf("explicit reviewer install failed: %v %s", err, result)
+	}
+}
+
 func TestMCPRejectsNestedGitModuleRoot(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
