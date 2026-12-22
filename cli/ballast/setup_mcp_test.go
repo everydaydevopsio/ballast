@@ -330,6 +330,40 @@ func TestSetupReportsDisabledCodexMCPWithoutReplacingIt(t *testing.T) {
 	}
 }
 
+func TestSetupCodexMCPStateAcceptsKnownAliasWarningBeforeJSON(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake provider executable uses POSIX shell")
+	}
+	bin := t.TempDir()
+	cli := filepath.Join(bin, "codex")
+	launcher := filepath.Join(bin, "ballast")
+	stateFile := filepath.Join(bin, "servers.json")
+	server := []map[string]any{{"name": "ballast", "enabled": true, "transport": map[string]any{
+		"type": "stdio", "command": launcher, "args": []string{"mcp", "serve"},
+	}}}
+	data, err := json.Marshal(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stateFile, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nprintf 'WARNING: proceeding, even though we could not create PATH aliases: test home\\n' >&2\ncat \"$BALLAST_CODEX_MCP_STATE\"\n"
+	if err := os.WriteFile(cli, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BALLAST_CODEX_MCP_STATE", stateFile)
+	if state, err := setupMCPState("codex", cli, launcher); err != nil || state != "configured" {
+		t.Fatalf("known warning hid enabled Codex MCP: %s %v", state, err)
+	}
+	if err := os.WriteFile(cli, []byte("#!/bin/sh\nprintf 'WARNING: proceeding, even though we could not create PATH aliases: no payload\\n' >&2\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := setupMCPState("codex", cli, launcher); state != "unknown" || err == nil {
+		t.Fatalf("warning without JSON accepted: %s %v", state, err)
+	}
+}
+
 func TestSetupIgnoresProjectOnlyCodexMCPEntry(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake provider executable uses POSIX shell")

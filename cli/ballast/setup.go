@@ -338,7 +338,19 @@ func setupMCPState(target, cli, executable string) (string, error) {
 			Args    []string `json:"args"`
 		} `json:"transport"`
 	}
-	if err := json.Unmarshal([]byte(output), &servers); err != nil {
+	// Codex can emit this PATH-alias warning before its JSON when a disposable
+	// CODEX_HOME is under a temporary directory. Keep accepting only the
+	// documented JSON payload after the one known diagnostic line.
+	const aliasWarning = "WARNING: proceeding, even though we could not create PATH aliases:"
+	jsonOutput := strings.TrimSpace(output)
+	if strings.HasPrefix(jsonOutput, aliasWarning) {
+		_, remainder, found := strings.Cut(jsonOutput, "\n")
+		if !found {
+			return "unknown", errors.New("Codex MCP list contained no JSON after its PATH-alias warning")
+		}
+		jsonOutput = strings.TrimSpace(remainder)
+	}
+	if err := json.Unmarshal([]byte(jsonOutput), &servers); err != nil {
 		return "unknown", err
 	}
 	for _, server := range servers {
