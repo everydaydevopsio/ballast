@@ -1,4 +1,4 @@
-<!-- ballast:rule id="typescript/sdlc-tools" version="5.24.0" checksum="558d16fe8227eb78cc8d26aa32199f0f9bf957c3a73995c165db90aacc0be38b" -->
+<!-- ballast:rule id="typescript/sdlc-tools" version="6.0.0" checksum="558d16fe8227eb78cc8d26aa32199f0f9bf957c3a73995c165db90aacc0be38b" -->
 # SDLC Tools
 
 Everyday DevOps, Orchael, and Mark Callen tools for each delivery stage, with the alternative to use when a tool does not fit.

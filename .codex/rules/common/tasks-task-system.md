@@ -1,4 +1,4 @@
-<!-- ballast:rule id="typescript/tasks/task-system" version="5.24.0" checksum="c39cf7941cd606dfe4f7f3c63433b95d021d20bfa98a7bae65705f4be31bc9b6" -->
+<!-- ballast:rule id="typescript/tasks/task-system" version="6.0.0" checksum="c39cf7941cd606dfe4f7f3c63433b95d021d20bfa98a7bae65705f4be31bc9b6" -->
 # Task System Integration
 
 Use the configured task system for durable work items. Check and configure the task system MCP server when asked and when a non-`none` task system is configured.

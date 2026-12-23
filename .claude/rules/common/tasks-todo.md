@@ -1,4 +1,4 @@
-<!-- ballast:rule id="typescript/tasks/todo" version="5.24.0" checksum="c1ce27a7a5008d05eacf5cf7a46ed042ca402e117890274ecaafc410e84e7934" -->
+<!-- ballast:rule id="typescript/tasks/todo" version="6.0.0" checksum="c1ce27a7a5008d05eacf5cf7a46ed042ca402e117890274ecaafc410e84e7934" -->
 # Branch-Local TODO Tracking
 
 Manage `tasks/todo.md` during branch work. Consolidate unchecked items into the task system during the PR, then delete the file before merge.
