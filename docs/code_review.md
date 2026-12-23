@@ -17,20 +17,19 @@ In priority order:
 
 ## Severity
 
-| Level | Use when | Blocks merge |
-| --- | --- | --- |
-| P0 | Concrete failure mode with user or data impact | Yes |
-| P1 | Credible risk, or a missing test on behaviour that matters | Yes |
-| P2 | Real but bounded; fine to follow up under an issue | No |
-| P3 / Nit | Polish and preference | No |
+| Level  | Use when                                                                                                   | Blocks merge |
+| ------ | ---------------------------------------------------------------------------------------------------------- | ------------ |
+| High   | Concrete failure mode with user or data impact, credible risk, or a missing test on behaviour that matters | Yes          |
+| Medium | Real but bounded; fine to follow up under an issue                                                         | No           |
+| Low    | Polish and preference                                                                                      | No           |
 
 Rules for applying it:
 
-- Flag P0/P1 only when there is a **concrete failure mode or credible risk**. "This could
+- Flag High only when there is a **concrete failure mode or credible risk**. "This could
   be cleaner" is not a risk.
-- Treat missing tests as **P1** when the change touches behaviour, auth, billing,
+- Treat missing tests as **High** when the change touches behaviour, auth, billing,
   persistence, migrations, concurrency, permissions, or user-visible output.
-- Treat documentation gaps as **P1** only when the change alters setup, public APIs,
+- Treat documentation gaps as **High** only when the change alters setup, public APIs,
   release or deploy steps, or user-visible behaviour.
 - Never block merge on personal preference.
 
@@ -41,7 +40,7 @@ failing input or state, and what goes wrong — not just that something looks wr
 same standard applies to the author: a claim that something is fixed should name the test
 that failed before and passes now.
 
-This repository has been bitten specifically by *plausible but unverified* claims. See
+This repository has been bitten specifically by _plausible but unverified_ claims. See
 [ADR-002](../adr/002-trust-ballasts-own-feedback-channels.md): a check that reports success
 without running, or a log that names files it did not write, is the failure mode to watch
 for. When a review or a fix rests on "this should be fine now", ask for the evidence.

@@ -107,6 +107,7 @@ func TestListAgentsIncludesAllRegistryAgents(t *testing.T) {
 		"plan-lifecycle",
 		"spec-kit",
 		"testing-process",
+		"sdlc-tools",
 		"core",
 		"linting",
 		"logging",
@@ -570,6 +571,26 @@ func TestInstallRecordsGitignoreErrorAndContinues(t *testing.T) {
 	}
 }
 
+func TestEnsureGitignoreEntryRejectsSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs elevated Windows privileges")
+	}
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, ".gitignore")); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureGitignoreEntry(root, ".ballast/"); err == nil {
+		t.Fatal("symlink was followed")
+	}
+	if data, err := os.ReadFile(outside); err != nil || string(data) != "mine\n" {
+		t.Fatal("outside file changed")
+	}
+}
+
 func TestInstallSupportsPublishingAgent(t *testing.T) {
 	tmpDir := t.TempDir()
 
@@ -582,7 +603,7 @@ func TestInstallSupportsPublishingAgent(t *testing.T) {
 	if len(result.errors) > 0 {
 		t.Fatalf("unexpected install errors: %+v", result.errors)
 	}
-	if !slices.Equal(result.installed, []string{"publishing"}) {
+	if !slices.Equal(result.installed, []string{"publishing", "sdlc-tools"}) {
 		t.Fatalf("expected publishing install, got %+v", result.installed)
 	}
 	for _, file := range []string{
@@ -608,7 +629,7 @@ func TestInstallSupportsDocsAgent(t *testing.T) {
 	if len(result.errors) > 0 {
 		t.Fatalf("unexpected install errors: %+v", result.errors)
 	}
-	if !slices.Equal(result.installed, []string{"docs"}) {
+	if !slices.Equal(result.installed, []string{"docs", "sdlc-tools"}) {
 		t.Fatalf("expected docs install, got %+v", result.installed)
 	}
 
@@ -639,7 +660,7 @@ func TestInstallSupportsDocsAgentForOpenCodeWithFrontmatter(t *testing.T) {
 	if len(result.errors) > 0 {
 		t.Fatalf("unexpected install errors: %+v", result.errors)
 	}
-	if !slices.Equal(result.installed, []string{"docs"}) {
+	if !slices.Equal(result.installed, []string{"docs", "sdlc-tools"}) {
 		t.Fatalf("expected docs install, got %+v", result.installed)
 	}
 
@@ -3889,5 +3910,104 @@ func TestSaveConfigPreservesHookRunner(t *testing.T) {
 	}
 	if got := loadConfig(root, "go").HookRunner; got != "pre-commit" {
 		t.Fatalf("an explicit runner should win, got %q", got)
+	}
+}
+
+func readLegacyTodoFixture(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "testdata", "legacy-rules", "tasks-todo-claude.md"))
+	if err != nil {
+		t.Fatalf("read legacy fixture: %v", err)
+	}
+	return string(data)
+}
+
+func mustBuildContent(t *testing.T, agentID, target, suffix string) string {
+	t.Helper()
+	content, err := buildContent(agentID, target, "go", suffix, "pre-commit", "", "github", "none")
+	if err != nil {
+		t.Fatalf("buildContent(%s, %s, %s): %v", agentID, target, suffix, err)
+	}
+	return content
+}
+
+func TestPatchRuleContentMigratesUserEditedLegacyTodoRule(t *testing.T) {
+	merged := patchRuleContent(readLegacyTodoFixture(t), mustBuildContent(t, "tasks", "claude", "todo"), "claude")
+	for _, stale := range []string{
+		"## Before Creating a PR",
+		"Do not proceed with the PR until",
+		"Triage all unchecked items before creating a PR",
+		"may merge into `main`",
+		"should include the issue URL",
+		"<Critical|High|Medium|Low>",
+		"resolved or promoted before a PR is completed",
+	} {
+		if strings.Contains(merged, stale) {
+			t.Errorf("merged rule still contains legacy %q", stale)
+		}
+	}
+	for _, kept := range []string{
+		"- `tasks/todo.md` does not merge into the default branch",
+		"- Team bullet: tag the platform channel on promoted items.",
+		"Keep this team section.",
+	} {
+		if !strings.Contains(merged, kept) {
+			t.Errorf("merged rule missing %q", kept)
+		}
+	}
+	carried := strings.Index(merged, "Team requirement: link the design review in the PR description.")
+	if carried < strings.Index(merged, "## PR Consolidation and Cleanup") || carried > strings.Index(merged, "## Important Notes") {
+		t.Errorf("team requirement not carried into the consolidation section (index %d)", carried)
+	}
+}
+
+func TestPatchRuleContentDropsLegacyChecklistWithoutTeamText(t *testing.T) {
+	legacy := strings.Replace(readLegacyTodoFixture(t), "\n"+"Team requirement: link the design review in the PR description."+"\n", "", 1)
+	merged := patchRuleContent(legacy, mustBuildContent(t, "tasks", "claude", "todo"), "claude")
+	if strings.Contains(merged, "## Before Creating a PR") || strings.Contains(merged, "Team requirement") {
+		t.Errorf("legacy checklist section survived:\n%s", merged)
+	}
+}
+
+func TestPatchRuleContentRewritesLegacyCoreInvariant(t *testing.T) {
+	legacy := "# Ballast Core Rules\n\n## Invariants\n\n" + "- **Branch TODO triage**: track branch work in `tasks/todo.md`; before creating a PR, resolve, promote (to the configured task system), or remove every unchecked item." + "\n- Team invariant: keep it.\n"
+	merged := patchRuleContent(legacy, mustBuildContent(t, "core", "claude", ""), "claude")
+	if strings.Contains(merged, "Branch TODO triage") {
+		t.Errorf("legacy core invariant survived")
+	}
+	for _, want := range []string{"**Branch TODO consolidation**", "approved durable project artifact when no tracker is configured", "retain the TODO until recorded", "then delete the file before merge", "- Team invariant: keep it."} {
+		if !strings.Contains(merged, want) {
+			t.Errorf("merged core rule missing %q", want)
+		}
+	}
+}
+
+func TestPatchRuleContentReplacesLegacyCursorDescriptionInAnyForm(t *testing.T) {
+	canonical := mustBuildContent(t, "tasks", "cursor", "todo")
+	for _, tc := range []struct{ form, description string }{
+		{"single line", "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR'"},
+		{"folded plain", "description: Branch-local TODO tracking - manage tasks/todo.md and triage\n  before PR"},
+		{"folded block", "description: >-\n  Branch-local TODO tracking - manage tasks/todo.md and triage before\n  PR"},
+		{"folded double-quoted", "description: \"Branch-local TODO tracking - manage tasks/todo.md and\n  triage before PR\""},
+		{"single line with comment", "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR' # team note"},
+		{"plain with comment", "description: Branch-local TODO tracking - manage tasks/todo.md and triage before PR # team note"},
+		{"folded block with indicator comment", "description: >- # team note\n  Branch-local TODO tracking - manage tasks/todo.md and triage before\n  PR"},
+		{"single line with apostrophe comment", "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR' # owner's note"},
+		{"double-quoted with quote in comment", "description: \"Branch-local TODO tracking - manage tasks/todo.md and triage before PR\" # see \"PR\" notes"},
+	} {
+		t.Run(tc.form, func(t *testing.T) {
+			legacy := "---\n" + tc.description + "\nalwaysApply: true\n---\n\nTeam body.\n"
+			merged := patchRuleContent(legacy, canonical, "cursor")
+			flat := strings.Join(strings.Fields(merged), " ")
+			if strings.Contains(flat, "triage before PR") {
+				t.Errorf("legacy description survived:\n%s", merged)
+			}
+			if !strings.Contains(flat, "consolidate it during the PR") {
+				t.Errorf("canonical description missing:\n%s", merged)
+			}
+			if !strings.Contains(merged, "alwaysApply: true") {
+				t.Errorf("team frontmatter lost:\n%s", merged)
+			}
+		})
 	}
 }

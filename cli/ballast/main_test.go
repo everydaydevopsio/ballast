@@ -18,6 +18,44 @@ import (
 	"testing"
 )
 
+func TestDoctorFixUsesOnlyConfiguredBackends(t *testing.T) {
+	root := t.TempDir()
+	if got := doctorFixBackends(root, ""); !slices.Equal(got, installableBackendLanguages) {
+		t.Fatalf("unconfigured recovery backends = %v", got)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".rulesrc.json"), []byte(`{"languages":["go","ansible"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := doctorFixBackends(root, ""); !slices.Equal(got, []language{langGo}) {
+		t.Fatalf("Go project required unrelated backend downloads: %v", got)
+	}
+	if got := doctorFixBackends(root, langPython); !slices.Equal(got, []language{langPython}) {
+		t.Fatalf("explicit backend selection lost: %v", got)
+	}
+}
+
+func TestWriteSupportFileSafeReplacesOnlyRegularFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "AGENTS.md")
+	if err := os.WriteFile(path, []byte("existing guidance"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSupportFileSafe(path, "managed guidance"); err != nil {
+		t.Fatalf("regular support file update failed: %v", err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "managed guidance" {
+		t.Fatalf("regular support file update lost content: %q %v", data, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSupportFileSafe(path, "replacement"); err == nil {
+		t.Fatal("directory support path was replaced")
+	}
+}
+
 func TestRunVersionSkipsLanguageDetection(t *testing.T) {
 	t.Run("plain version flag", func(t *testing.T) {
 		output := captureStdout(t, func() {
@@ -1178,18 +1216,15 @@ func TestRunDoctorFixUsesConfigVersionForBackendInstallsInsideSourceCheckout(t *
 		}
 	})
 
-	if len(commands) != 2 {
-		t.Fatalf("expected install commands for the package-manager backends, got %#v", commands)
+	if len(commands) != 1 {
+		t.Fatalf("expected only the configured TypeScript backend install, got %#v", commands)
 	}
 	if got := strings.Join(commands[0], " "); got != "npm install --prefix "+filepath.Join(root, ".ballast", "tools", "typescript")+" @everydaydevopsio/ballast@5.0.5" {
 		t.Fatalf("expected doctor fix to pin typescript backend to config version, got %q", got)
 	}
-	if got := strings.Join(commands[1], " "); got != "env UV_TOOL_DIR="+filepath.Join(root, ".ballast", "tools", "python")+" UV_TOOL_BIN_DIR="+filepath.Join(root, ".ballast", "bin")+" uv tool install --reinstall --from https://github.com/everydaydevopsio/ballast/releases/download/v5.0.5/ballast_python-5.0.5-py3-none-any.whl ballast-python" {
-		t.Fatalf("expected doctor fix to pin python backend to config version, got %q", got)
-	}
 	got := strings.Join(requestedPaths(), " ")
-	if !strings.Contains(got, "/v5.0.5/ballast-go_5.0.5_") {
-		t.Fatalf("expected doctor fix to pin go backend to config version, got %q", got)
+	if got != "" {
+		t.Fatalf("doctor fix fetched an unrelated Go backend: %q", got)
 	}
 	// A pinned release must come from the published archive even inside a
 	// source checkout, never from a local source build.
@@ -1292,8 +1327,8 @@ func TestRunUpgradeUpdatesConfigVersionAndInstallsMatchingBackends(t *testing.T)
 		t.Fatalf("expected upgrade to rewrite ballastVersion to 5.0.6, got %#v", config)
 	}
 	commands = assertTypeScriptSourceBuild(t, commands, root, root)
-	if len(commands) != 2 {
-		t.Fatalf("expected upgrade to install all backends, got %#v", commands)
+	if len(commands) != 0 {
+		t.Fatalf("upgrade installed unrelated backends, got %#v", commands)
 	}
 	if got := strings.Join(invocation.Args, " "); !strings.Contains(got, "install --yes") {
 		t.Fatalf("expected upgrade to refresh config via install --yes, got %q", got)
@@ -3805,7 +3840,7 @@ func TestResolveMonorepoPlanSkillOnlyInstallPreservesConfigAgents(t *testing.T) 
 			t.Fatalf("expected language invocation to omit skill flags, got %q", got)
 		}
 	}
-	if !reflect.DeepEqual(plan.Config.Agents, []string{"local-dev", "linting"}) {
+	if !reflect.DeepEqual(plan.Config.Agents, []string{"local-dev", "linting", "sdlc-tools"}) {
 		t.Fatalf("expected saved config to preserve existing agents, got %#v", plan.Config.Agents)
 	}
 	if !reflect.DeepEqual(plan.Config.Skills, []string{"owasp-security-scan", "ballast-audit"}) {
@@ -4077,8 +4112,14 @@ func TestResolveMonorepoPlanRemoveLanguageCleanupOnly(t *testing.T) {
 	if got := plan.Config.Tools["typescript"]; !reflect.DeepEqual(got, []string{"pnpm", "corepack"}) {
 		t.Fatalf("expected typescript tools to remain, got %#v", plan.Config.Tools)
 	}
+	// Removal-only runs write no rules, so they must not adopt the implicit
+	// sdlc-tools agent: the manifest would then reference a rule file that was
+	// never installed.
 	if !reflect.DeepEqual(plan.Common, []string{"local-dev"}) {
-		t.Fatalf("expected cleanup-only plan to keep common rule selection, got %#v", plan.Common)
+		t.Fatalf("expected cleanup-only plan to keep the saved common rule selection only, got %#v", plan.Common)
+	}
+	if slices.Contains(plan.Config.Agents, "sdlc-tools") {
+		t.Fatalf("expected cleanup-only plan not to add sdlc-tools to saved agents, got %#v", plan.Config.Agents)
 	}
 	if !reflect.DeepEqual(plan.Language, []string{"linting"}) {
 		t.Fatalf("expected cleanup-only plan to keep language rule selection, got %#v", plan.Language)
@@ -5658,6 +5699,32 @@ func TestRunMonorepoInstallPreservesTaskSystemFromExistingConfig(t *testing.T) {
 	}
 }
 
+func TestSingleLanguageRefreshKeepsConfiguredGoBackend(t *testing.T) {
+	root := resolvedTempDir(t)
+	mustWriteFile(t, filepath.Join(root, "go.mod"), "module example.com/fixture\n\ngo 1.26\n")
+	mustWriteFile(t, filepath.Join(root, ".rulesrc.json"), `{"targets":["codex"],"agents":["linting"],"languages":["go"],"paths":{"go":["."]},"taskSystem":"none"}`)
+	originalEnsure, originalExec := ensureInstalledFunc, execToolFunc
+	t.Cleanup(func() { ensureInstalledFunc, execToolFunc = originalEnsure, originalExec })
+	ensureInstalledFunc = func(tool toolConfig) error { return nil }
+	var binary string
+	execToolFunc = func(name string, args []string, dir string, env map[string]string) (int, error) {
+		binary = name
+		return 0, nil
+	}
+	withWorkingDir(t, root, func() {
+		if code := run([]string{"install", "--refresh-config"}); code != 0 {
+			t.Fatalf("refresh exit code %d", code)
+		}
+	})
+	if !strings.Contains(binary, "ballast-go") {
+		t.Fatalf("refresh used %q instead of the saved Go backend", binary)
+	}
+	config, err := loadMonorepoConfig(root)
+	if err != nil || config == nil || !slices.Equal(config.Languages, []string{"go"}) {
+		t.Fatalf("refresh changed the saved language: %#v, %v", config, err)
+	}
+}
+
 func TestRunMonorepoRefreshConfigEnablesTaskAndSkillRefresh(t *testing.T) {
 	root := resolvedTempDir(t)
 	mustWriteFile(t, filepath.Join(root, "apps", "frontend", "tsconfig.json"), "{}")
@@ -6309,6 +6376,26 @@ func TestVerifyUpgradePreconditionsRefusesOutsideGit(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "needs a git repository") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestUpgradeRestoresExactConfigWhenBackendStepFails(t *testing.T) {
+	root := resolvedTempDir(t)
+	path := filepath.Join(root, ".rulesrc.json")
+	original := `{"targets":["codex"],"ballastVersion":"5.24.0"}`
+	mustWriteFile(t, path, original)
+	gitInitForUpgrade(t, root)
+	previous := doctorFixForUpgrade
+	doctorFixForUpgrade = func(string, language, bool, bool, string) int { return 1 }
+	t.Cleanup(func() { doctorFixForUpgrade = previous })
+	withWorkingDir(t, root, func() {
+		if code := runUpgrade("", []string{"--patch"}); code == 0 {
+			t.Fatal("failed backend step reported success")
+		}
+	})
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != original {
+		t.Fatalf("config changed after failed upgrade: %q %v", got, err)
 	}
 }
 
@@ -8209,4 +8296,12 @@ func ballastContent(t *testing.T, root string) {
 	mustWriteFile(t, filepath.Join(root, "agents", "linting", "content.md"), "agent\n")
 	mustWriteFile(t, filepath.Join(root, "skills", "example", "SKILL.md"), "skill\n")
 	mustWriteFile(t, filepath.Join(root, "packages", "ballast-typescript", "bin", "ballast.js"), "#!/usr/bin/env node\n")
+}
+
+func TestDiscoverRepositoryFactsSectionIncludesDeploymentOwner(t *testing.T) {
+	section := strings.Join(discoverRepositoryFactsSection(t.TempDir()), "\n")
+	want := "- Deployment owner and promotion target: `<team, GitOps repository, and environments, or none>`"
+	if !strings.Contains(section, want) {
+		t.Fatalf("expected repository facts to include %q, got:\n%s", want, section)
+	}
 }

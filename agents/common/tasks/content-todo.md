@@ -1,4 +1,4 @@
-Keep `tasks/todo.md` aligned with the structured execution template, and make sure outstanding work is resolved or promoted before a PR is completed.
+Keep `tasks/todo.md` aligned with the structured execution template, and consolidate outstanding work into the configured task system or a user-approved durable artifact during the PR, then delete the file before merge.
 
 ## What `tasks/todo.md` Is For
 
@@ -8,7 +8,7 @@ Keep `tasks/todo.md` aligned with the structured execution template, and make su
 - Test strategy, failure-path coverage, rollback strategy, and completion evidence.
 - Small discovered follow-ups that are expected to be resolved in the current branch.
 
-`tasks/todo.md` is not durable external issue tracking. Work that must survive beyond the current branch belongs in the configured task system, with the issue link recorded in `tasks/todo.md`.
+`tasks/todo.md` is not durable external issue tracking. Work that must survive beyond the current branch belongs in the configured task system, with the issue link recorded in `tasks/todo.md`. If no tracker is configured, agree on a durable project artifact before deleting the branch file.
 
 ## Lightweight Use
 
@@ -94,57 +94,29 @@ Use `tasks/lessons.md` for durable learning after corrections, regressions, or r
 
 ## Issue Output Template
 
-Use this strict issue output format when presenting work that needs a decision or durable external tracking.
+For a decision or durable issue, report severity, user impact, likelihood, time sensitivity, the concrete problem with file/line evidence, options with effort/risk/code/maintenance impact, a reasoned recommendation, and the decision requested. Include an issue number only when one exists.
 
 ```markdown
 ### Issue #N: <Short Description>
-
-**Severity:** <Critical|High|Medium|Low>
-**User Impact:** <who is affected and how>
-**Likelihood:** <High|Medium|Low>
-**Time Sensitivity:** <Immediate|This sprint|Backlog>
-
-**Problem**
-Concrete explanation with file/line references and example behavior.
-
+**Severity:** <High|Medium|Low>
 **Option A (Recommended)**
-- Effort:
-- Risk:
-- Code Impact:
-- Maintenance:
-
-**Option B**
-- Effort:
-- Risk:
-- Code Impact:
-- Maintenance:
-
-**Option C (Optional / Do Nothing)**
-- Effort:
-- Risk:
-- Code Impact:
-- Maintenance:
-
-**Recommendation**
-Explain why Option A is best based on correctness, risk, testability, and maintenance.
-
 **Decision Request**
-Proceed with: A (recommended), B, C, or alternate direction?
 ```
 
-## Before Creating a PR
+## PR Consolidation and Cleanup
 
-When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items, unresolved acceptance criteria, missing test evidence, and unfinished outcome notes.
+`tasks/todo.md` lives for one branch. Consolidate it during the PR, once review fixes have landed and before the final review request, so the reviewed commit is the one that merges:
 
-Do not proceed with the PR until each remaining item has been triaged:
+1. Check it for unchecked execution items, unresolved acceptance criteria, missing test evidence, and unfinished outcome notes.
+2. Triage each remaining item: resolve it now; promote it to the configured task system and list the issue link in the PR description; or remove it only if it is no longer relevant. If `taskSystem` is `none`, record still-relevant follow-up in a user-approved durable project artifact and name it in the PR description. If there is no approved destination, retain `tasks/todo.md` and ask where the follow-up belongs before cleanup or merge.
+3. Carry the outcome evidence that matters into the PR description.
+4. Delete `tasks/todo.md` so it never reaches the default branch, then get the final review on that commit.
 
-1. Resolve it now.
-2. Promote it to the configured task system and record the issue link.
-3. Remove it only if it is no longer relevant.
+Do not merge while any item is untriaged.
 
 ## Important Notes
 
 - `tasks/todo.md` is intentionally lowercase.
-- `tasks/todo.md` may merge into `main` as the record of branch work.
-- Items promoted to tracked issues should include the issue URL before the PR is merged.
+- `tasks/todo.md` does not merge into the default branch; the PR description and linked issues or approved project artifact are the durable record.
+- Items promoted to tracked issues must have their issue URLs in the PR description before the PR is merged.
 - Keep entries short and actionable; move durable design history to the governing PRD, ADR, or issue.

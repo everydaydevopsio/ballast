@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -198,7 +199,7 @@ var (
 )
 
 var (
-	supportedTaskSystems      = []string{"github", "jira", "linear"}
+	supportedTaskSystems      = []string{"github", "jira", "linear", "none"}
 	supportedDeploymentModels = []string{"none", "kubernetes", "serverless", "server", "docker", "hosted"}
 	// Built-in code review agents. A repository may also name its own reviewer
 	// skill as "skill:<skill-name>", which is why this list is not the whole of
@@ -404,8 +405,17 @@ func run(args []string) int {
 	if len(forwardedArgs) > 0 && forwardedArgs[0] == "setup-dev" {
 		return runSetupDev(forwardedArgs[1:])
 	}
+	if len(forwardedArgs) > 0 && forwardedArgs[0] == "setup" {
+		return runSetup(forwardedArgs[1:])
+	}
+	if len(forwardedArgs) > 0 && forwardedArgs[0] == "mcp" {
+		return runMCP(forwardedArgs[1:])
+	}
 	if len(forwardedArgs) > 0 && forwardedArgs[0] == "user-skill" {
 		return runUserSkill(forwardedArgs[1:])
+	}
+	if len(forwardedArgs) > 0 && forwardedArgs[0] == "user-rules" {
+		return runUserRules(forwardedArgs[1:])
 	}
 
 	if hasVersionFlag(forwardedArgs) {
@@ -516,7 +526,19 @@ func run(args []string) int {
 			return 0
 		}
 
-		selectedLanguage = detectLanguage(root)
+		// A single-language .rulesrc.json is an explicit Ballast selection.
+		// The legacy detector scores that filename as TypeScript, which can
+		// otherwise turn a saved Go project into TypeScript on upgrade.
+		configured, err := loadMonorepoConfig(root)
+		if err != nil {
+			fmt.Println(err)
+			return 1
+		}
+		if configured != nil && len(configured.Languages) == 1 && isSupportedLanguage(language(configured.Languages[0])) {
+			selectedLanguage = language(configured.Languages[0])
+		} else {
+			selectedLanguage = detectLanguage(root)
+		}
 		if selectedLanguage == "" {
 			fmt.Printf(
 				"Could not detect repository language. Use --language %s.\n",
@@ -613,10 +635,13 @@ func printUsage() {
 	fmt.Println("  install     Install agent rules for the detected or selected language (`--refresh-config` reuses saved .rulesrc.json settings)")
 	fmt.Println("  install-cli Install or upgrade backend CLIs (latest by default, or a specific --version)")
 	fmt.Println("  setup-dev   Prepare the repository development environment before agent work")
+	fmt.Println("  setup       Bootstrap portable user SDLC rules, Ballast management skill, and local stdio MCP for detected Claude Code and Codex agents")
+	fmt.Println("  mcp serve   Run Ballast's local stdio MCP server for agent-driven repository inspection and management")
 	fmt.Println("  doctor      Check local Ballast CLI versions and .rulesrc.json metadata (`--fix` installs/upgrades CLIs and refreshes config; add `--patch` with `--fix` to merge backend file updates during refresh)")
 	fmt.Println("  upgrade     Rewrite .rulesrc.json to the running ballast version and sync backend CLIs (`--patch` and `--force` forward to the backend refresh)")
 	fmt.Println("  update      Upgrade the ballast CLI itself via Homebrew (`brew update && brew upgrade ...`)")
 	fmt.Println("  user-skill  Install, remove, or show the user-level `ballast` skill for Claude Code and Codex (`install|remove|status`, `--target claude,codex`, `--force`)")
+	fmt.Println("  user-rules  Install, remove, or show portable user-level SDLC guidance for Claude Code and Codex")
 	fmt.Println("  help        Show help for ballast")
 	fmt.Println("  version     Print the ballast wrapper version")
 	fmt.Println()
@@ -647,10 +672,15 @@ func printUsage() {
 	fmt.Println("  ballast install --refresh-config")
 	fmt.Println("  ballast install-cli --language python")
 	fmt.Println("  ballast setup-dev")
+	fmt.Println("  ballast setup")
+	fmt.Println("  ballast setup --status")
 	fmt.Println("  ballast doctor")
 	fmt.Println("  ballast doctor --fix")
 	fmt.Println("  ballast update")
 	fmt.Println("  ballast user-skill install")
+	fmt.Println("  ballast user-rules install")
+	fmt.Println("  ballast user-rules remove --target codex")
+	fmt.Println("  ballast user-rules audit --no-provider-paths")
 	fmt.Println("  ballast upgrade")
 	fmt.Println("  ballast upgrade --patch")
 	fmt.Println("  ballast upgrade --force")
@@ -1293,6 +1323,17 @@ func runUpgrade(selectedLanguage language, args []string) int {
 		return 1
 	}
 
+	configPath := filepath.Join(root, ".rulesrc.json")
+	originalConfig, err := os.ReadFile(configPath)
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	configInfo, err := os.Stat(configPath)
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
 	config.BallastVersion = normalizeVersion(resolveRecordedVersion(root))
 	if err := saveMonorepoConfig(root, *config); err != nil {
 		fmt.Println(err)
@@ -1303,8 +1344,20 @@ func runUpgrade(selectedLanguage language, args []string) int {
 	if preferredSourceRoot(root) != "" {
 		installVersion = ""
 	}
-	return runDoctorFixWithVersion(root, selectedLanguage, patch, force, installVersion)
+	fix := runDoctorFixWithVersion
+	if doctorFixForUpgrade != nil {
+		fix = doctorFixForUpgrade
+	}
+	code := fix(root, selectedLanguage, patch, force, installVersion)
+	if code != 0 {
+		if err := os.WriteFile(configPath, originalConfig, configInfo.Mode().Perm()); err != nil {
+			fmt.Printf("failed to restore .rulesrc.json after upgrade failure: %v\n", err)
+		}
+	}
+	return code
 }
+
+var doctorFixForUpgrade func(string, language, bool, bool, string) int
 
 func runDoctorFix(root string, selectedLanguage language, patch bool, force bool) int {
 	return runDoctorFixWithVersion(
@@ -1317,8 +1370,10 @@ func runDoctorFix(root string, selectedLanguage language, patch bool, force bool
 }
 
 func runDoctorFixWithVersion(root string, selectedLanguage language, patch bool, force bool, desiredVersion string) int {
-	if exitCode := installCLIs(selectedLanguage, desiredVersion); exitCode != 0 {
-		return exitCode
+	for _, backend := range doctorFixBackends(root, selectedLanguage) {
+		if exitCode := installCLIs(backend, desiredVersion); exitCode != 0 {
+			return exitCode
+		}
 	}
 	if !fileExists(filepath.Join(root, ".rulesrc.json")) {
 		return 0
@@ -1363,6 +1418,15 @@ func runDoctorFixWithVersion(root string, selectedLanguage language, patch bool,
 		}
 	}
 	return 0
+}
+
+func doctorFixBackends(root string, selectedLanguage language) []language {
+	if selectedLanguage != "" {
+		return []language{selectedLanguage}
+	}
+	// A configured repair or upgrade needs only its selected backends. An
+	// unconfigured doctor run retains the all-backend recovery behavior.
+	return configuredDoctorBackendLanguages(root)
 }
 
 // sourceModeInstall reports whether backends should be built from a local
@@ -1796,7 +1860,7 @@ func isDiscoveryExcluded(root string, currentPath string, discovery *discoveryCo
 // shelling out to git.
 func gitSubmodulePaths(root string) map[string]bool {
 	paths := map[string]bool{}
-	content, err := os.ReadFile(filepath.Join(root, ".gitmodules"))
+	content, err := readProjectFile(filepath.Join(root, ".gitmodules"), 1024*1024)
 	if err != nil {
 		return paths
 	}
@@ -2205,6 +2269,13 @@ func ensureGitignoreEntry(root string, entry string) error {
 		return nil
 	}
 	gitignorePath := filepath.Join(root, ".gitignore")
+	if info, err := os.Lstat(gitignorePath); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf(".gitignore is not a regular file: %s", gitignorePath)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	if !fileExists(gitignorePath) {
 		return os.WriteFile(gitignorePath, []byte(normalized+"\n"), 0o644)
 	}
@@ -2236,6 +2307,12 @@ func hasFlag(args []string, longFlag string, shortFlag string) bool {
 
 func runCommand(name string, args []string) error {
 	cmd := exec.Command(name, args...)
+	// Corepack chooses pnpm's version from the process working directory,
+	// before pnpm can interpret --dir. Source installs may start in an
+	// unrelated project, so select the source packageManager first.
+	if name == "pnpm" && len(args) >= 2 && args[0] == "--dir" {
+		cmd.Dir = args[1]
+	}
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = os.Stdin
@@ -2446,7 +2523,7 @@ func execTool(binary string, args []string, dir string, env map[string]string) (
 
 func loadDoctorConfig(root string) (*monorepoConfig, error) {
 	path := filepath.Join(root, ".rulesrc.json")
-	data, err := os.ReadFile(path)
+	data, err := readProjectFile(path, 1024*1024)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -2865,6 +2942,7 @@ func discoverRepositoryFactsSection(root string) []string {
 		fmt.Sprintf("- Canonical config files: `%s`", withPlaceholder(configFiles, "paths agents should read before falling back to discovery")),
 		fmt.Sprintf("- Primary CI workflows: `%s`", withPlaceholder(ciWorkflows, "workflow filenames")),
 		fmt.Sprintf("- Primary release/publish workflows: `%s`", withPlaceholder(releaseWorkflows, "workflow filenames")),
+		"- Deployment owner and promotion target: `<team, GitOps repository, and environments, or none>`",
 		fmt.Sprintf("- Preferred build/test/lint/format/coverage commands: `%s`", withPlaceholder(preferredCommands, "commands")),
 		fmt.Sprintf("- Coverage threshold: `%s`", withPlaceholder(coverageThreshold, "value")),
 		fmt.Sprintf("- Generated or protected paths agents should avoid editing directly: `%s`", withPlaceholder(generatedPaths, "paths")),
@@ -3402,6 +3480,14 @@ func resolveMonorepoPlan(root string, args []string) (*monorepoPlan, error) {
 	for _, removedLanguage := range removeLanguages {
 		delete(configToSave.Tools, removedLanguage)
 	}
+	// Every Ballast-managed repository gets the SDLC tool guidance. Persist it
+	// here so the common pass installs it and stale-rule cleanup keeps it; the
+	// backends add it the same way for single-language installs. Removal-only
+	// runs invoke no backend, so adding it there would advertise a rule that
+	// was never written; the next install adds it.
+	if !cleanupOnly && !languageCleanupOnly && len(configToSave.Agents) > 0 && !slices.Contains(configToSave.Agents, "sdlc-tools") {
+		configToSave.Agents = append(configToSave.Agents, "sdlc-tools")
+	}
 	commonSelection := filterAgents(configToSave.Agents, commonAgentIDs())
 	languageSelection := filterAgents(configToSave.Agents, languageAgentIDs())
 	if normalizeWrapperRuleProfile(configToSave.RuleProfile) == "minimal" {
@@ -3726,9 +3812,18 @@ func detectRepoProfilesWithConfig(root string, config *monorepoConfig) ([]repoPr
 	return profiles, err
 }
 
+func detectRepoProfilesWithConfigContext(ctx context.Context, root string, config *monorepoConfig, maxEntries int) ([]repoProfile, error) {
+	profiles, _, err := detectRepoProfilesReportingSkipsContext(ctx, root, config, maxEntries)
+	return profiles, err
+}
+
 // detectRepoProfilesReportingSkips also returns the Git submodules the scan
 // passed over, which doctor surfaces so an ignored marker is explainable.
 func detectRepoProfilesReportingSkips(root string, config *monorepoConfig) ([]repoProfile, []string, error) {
+	return detectRepoProfilesReportingSkipsContext(context.Background(), root, config, 0)
+}
+
+func detectRepoProfilesReportingSkipsContext(ctx context.Context, root string, config *monorepoConfig, maxEntries int) ([]repoProfile, []string, error) {
 	pathsByLanguage := map[language][]string{
 		langTypeScript: {},
 		langPython:     {},
@@ -3743,7 +3838,15 @@ func detectRepoProfilesReportingSkips(root string, config *monorepoConfig) ([]re
 	submodulePaths := gitSubmodulePaths(root)
 	skippedSubmodules := []string{}
 
+	visited := 0
 	if err := walkDirFunc(root, func(path string, d fs.DirEntry, err error) error {
+		if cancelErr := ctx.Err(); cancelErr != nil {
+			return cancelErr
+		}
+		visited++
+		if maxEntries > 0 && visited > maxEntries {
+			return fmt.Errorf("repository scan exceeds %d entries; inspect a narrower project root", maxEntries)
+		}
 		if err != nil {
 			return err
 		}
@@ -3828,7 +3931,7 @@ func isFlutterDartProfileDir(dir string) bool {
 	if !fileExists(pubspec) {
 		return false
 	}
-	content, err := os.ReadFile(pubspec)
+	content, err := readProjectFile(pubspec, 1024*1024)
 	if err != nil {
 		return false
 	}
@@ -4284,7 +4387,7 @@ func updateMonorepoSupportFiles(root string, plan *monorepoPlan, args []string) 
 		path := supportFilePath(root, target)
 		content := buildMonorepoSupportFile(root, plan, target)
 		if !fileExists(path) {
-			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			if err := writeSupportFileSafe(path, content); err != nil {
 				return err
 			}
 			continue
@@ -4299,19 +4402,33 @@ func updateMonorepoSupportFiles(root string, plan *monorepoPlan, args []string) 
 			allowUnmanaged = confirmed
 		}
 		merged := mergeManagedSupportSections(existing, content, allowUnmanaged)
-		if err := os.WriteFile(path, []byte(merged), 0o644); err != nil {
+		if err := writeSupportFileSafe(path, merged); err != nil {
 			return err
 		}
 		if target == "gemini" {
 			agentsPath := supportFilePath(root, "codex")
 			if !fileExists(agentsPath) {
-				if err := os.WriteFile(agentsPath, []byte(buildMonorepoSupportFile(root, plan, "codex")), 0o644); err != nil {
+				if err := writeSupportFileSafe(agentsPath, buildMonorepoSupportFile(root, plan, "codex")); err != nil {
 					return err
 				}
 			}
 		}
 	}
 	return nil
+}
+
+func writeSupportFileSafe(path, content string) error {
+	mode := os.FileMode(0o644)
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("support file is not a regular file: %s", path)
+		}
+		mode = info.Mode().Perm()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// Atomic replacement cannot follow a link swapped in after Lstat.
+	return writeFileAtomic(path, []byte(content), mode)
 }
 
 func cleanupRemovedMonorepoTargets(root string, plan *monorepoPlan) error {
@@ -4325,7 +4442,7 @@ func cleanupRemovedMonorepoTargets(root string, plan *monorepoPlan) error {
 		if target == "claude" || target == "codex" || target == "gemini" {
 			path := supportFilePath(root, target)
 			if fileExists(path) {
-				if err := os.WriteFile(path, []byte(removeManagedSections(readFile(path))), 0o644); err != nil {
+				if err := writeSupportFileSafe(path, removeManagedSections(readFile(path))); err != nil {
 					return err
 				}
 			}

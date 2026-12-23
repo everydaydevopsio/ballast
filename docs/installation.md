@@ -1,6 +1,6 @@
 # Ballast Installation Guide
 
-This guide is for AI coding agents setting up Ballast in a repository.
+Install the wrapper, run `ballast setup` once for your user account, restart Claude Code or Codex, then ask the agent to "setup Ballast in this repo." The user bootstrap installs portable SDLC rules, the Ballast management skill, and a local stdio MCP connection for detected supported agents. It respects `CODEX_HOME` and `CLAUDE_CONFIG_DIR`, keeps unrelated user content, and does not modify a repository. `ballast setup --status` reports local configuration; a fresh agent session is needed to verify loading. The CLI commands below remain available for automation and recovery.
 
 ## Supported Language Profiles
 
@@ -60,18 +60,20 @@ brew upgrade --cask everydaydevopsio/ballast/ballast
 brew reinstall --cask everydaydevopsio/ballast/ballast
 ```
 
-## User-Level `ballast` Skill (Claude Code and Codex)
+## User-Level Agent Bootstrap (Claude Code and Codex)
 
-The wrapper can install a `ballast` skill for the current user, so an agent can install and health-check Ballast in any repository:
+The wrapper detects installed Claude Code and Codex CLIs and configures their supported user locations:
 
 ```bash
-ballast user-skill install            # ~/.claude/skills/ballast and ~/.codex/skills/ballast
-ballast user-skill install --target codex
-ballast user-skill status
-ballast user-skill remove
+ballast setup
+ballast setup --status
+ballast setup --target codex          # one agent only
+ballast setup --no-mcp                # offline recovery when provider MCP setup is unavailable
 ```
 
-Re-run `ballast user-skill install` after `ballast update`. See [the user skill guide](skills/ballast-user-skill.md).
+Re-run `ballast setup` after `ballast update`. It leaves a conflicting existing MCP entry untouched and reports a partial failure that can be fixed and retried. Claude's user MCP entry is installed with `claude mcp add --scope user` in its actual config directory; Codex uses `codex mcp add` and `CODEX_HOME/config.toml`. Provider CLIs perform the config write. `ballast user-skill` and `ballast user-rules` are narrow recovery and uninstall commands; they remain supported for dotfiles PR #3 compatibility. See [the user skill guide](skills/ballast-user-skill.md) and [the v6 command and MCP guide](v6-agent-first.md).
+
+For MCP setup, `ballast` must be on `PATH` and resolve to the running wrapper. The registered command uses that stable launcher path so package upgrades do not strand the provider. If the path is missing or points at another release, setup still installs the portable rules and skill but reports MCP as unavailable until you correct `PATH` and rerun it.
 
 ## Package Commands
 

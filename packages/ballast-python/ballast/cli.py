@@ -29,6 +29,7 @@ COMMON_AGENTS = [
     "plan-lifecycle",
     "spec-kit",
     "testing-process",
+    "sdlc-tools",
     "core",
 ]
 LANGUAGE_AGENTS = ["linting", "logging", "testing"]
@@ -104,6 +105,9 @@ def with_implicit_agents(agents: list[str]) -> list[str]:
         resolved.append("git-hooks")
     if "testing" in resolved and "testing-process" not in resolved:
         resolved.append("testing-process")
+    # Every Ballast-managed repository gets the SDLC tool guidance.
+    if resolved and "sdlc-tools" not in resolved:
+        resolved.append("sdlc-tools")
     return resolved
 
 
@@ -1909,6 +1913,8 @@ def ensure_gitignore_entry(root: Path, entry: str) -> None:
     if not normalized:
         return
     gitignore = root / ".gitignore"
+    if gitignore.is_symlink() or (gitignore.exists() and not gitignore.is_file()):
+        raise ValueError(f".gitignore is not a regular file: {gitignore}")
     if not gitignore.exists():
         gitignore.write_text(f"{normalized}\n", encoding="utf-8")
         return
@@ -2037,6 +2043,7 @@ def repository_facts_section() -> list[str]:
         "- Canonical config files: `<paths agents should read before falling back to discovery>`",
         "- Primary CI workflows: `<workflow filenames>`",
         "- Primary release/publish workflows: `<workflow filenames>`",
+        "- Deployment owner and promotion target: `<team, GitOps repository, and environments, or none>`",
         "- Preferred build/test/lint/format/coverage commands: `<commands>`",
         "- Coverage threshold: `<value>`",
         "- Generated or protected paths agents should avoid editing directly: `<paths>`",
@@ -2335,6 +2342,73 @@ def merge_yaml_blocks(existing_block: str, canonical_block: str) -> str:
     return "\n".join(lines).rstrip()
 
 
+# Frontmatter values Ballast once generated whose wording has since changed.
+# They are compared on the decoded scalar with whitespace collapsed, so a value
+# a YAML writer folded across lines, or wrote as a block scalar, still matches
+# and gives way to the canonical value.
+SUPERSEDED_FRONTMATTER_VALUES: dict[str, tuple[str, ...]] = {
+    "description": (
+        "Branch-local TODO tracking - manage tasks/todo.md and triage before PR",
+    ),
+}
+
+
+def yaml_scalar_value(block_text: str) -> str:
+    """Loosely decode a top-level scalar block for comparison with legacy values."""
+    _, found, rest = block_text.partition(":")
+    if not found:
+        return ""
+    lines = rest.split("\n")
+    first = lines[0].strip()
+    for indicator in (">-", ">+", ">", "|-", "|+", "|"):
+        if first == indicator or first.startswith(indicator + " "):
+            # Block scalar: the indicator line may carry a comment; the content
+            # lines hold no comments ("#" is literal there).
+            return " ".join(" ".join(lines[1:]).split())
+    value = " ".join(rest.split())
+    if value and value[0] in "'\"":
+        # Quoted scalar, optionally followed by a comment.
+        decoded = decode_yaml_quoted_scalar(value)
+        return value if decoded is None else decoded
+    # Plain scalar: " #" starts a comment.
+    index = value.find(" #")
+    return value[:index].strip() if index >= 0 else value
+
+
+def decode_yaml_quoted_scalar(value: str) -> str | None:
+    """Decode a quoted scalar up to its real closing delimiter.
+
+    Honours YAML escapes ('' inside single quotes, a backslash inside double
+    quotes) and accepts only a comment after the closing quote, so a quote in a
+    trailing comment (such as an apostrophe) is never taken as the delimiter.
+    """
+    quote = value[0]
+    decoded: list[str] = []
+    index = 1
+    while index < len(value):
+        char = value[index]
+        if quote == "'" and char == "'" and value[index + 1 : index + 2] == "'":
+            decoded.append("'")
+            index += 2
+            continue
+        if quote == '"' and char == "\\" and index + 1 < len(value):
+            decoded.append(value[index + 1])
+            index += 2
+            continue
+        if char == quote:
+            after = value[index + 1 :].strip()
+            if not after or after.startswith("#"):
+                return "".join(decoded)
+            return None
+        decoded.append(char)
+        index += 1
+    return None
+
+
+def is_superseded_yaml_block(key: str, block_text: str) -> bool:
+    return yaml_scalar_value(block_text) in SUPERSEDED_FRONTMATTER_VALUES.get(key, ())
+
+
 def merge_yaml_mapping_content(existing_yaml: str, canonical_yaml: str) -> str | None:
     existing_preamble, existing_blocks = parse_top_level_yaml_blocks(existing_yaml)
     canonical_preamble, canonical_blocks = parse_top_level_yaml_blocks(canonical_yaml)
@@ -2346,7 +2420,9 @@ def merge_yaml_mapping_content(existing_yaml: str, canonical_yaml: str) -> str |
     merged_blocks: list[str] = []
 
     for key, block in canonical_blocks:
-        if key in existing_by_key:
+        if key in existing_by_key and not is_superseded_yaml_block(
+            key, existing_by_key[key]
+        ):
             merged_blocks.append(merge_yaml_blocks(existing_by_key[key], block))
         else:
             merged_blocks.append(block)
@@ -2397,14 +2473,120 @@ def parse_markdown_body(content: str) -> tuple[str, list[tuple[str, str]]]:
     return intro, sections
 
 
+# Exact lines Ballast once generated whose policy has since changed. A
+# user-edited rule keeps its own text through the merge, so these legacy lines
+# (frontmatter included) are rewritten in place; any line the user added is
+# left alone.
+SUPERSEDED_RULE_LINES: tuple[tuple[str, str], ...] = (
+    (
+        "Keep `tasks/todo.md` aligned with the structured execution template, and make sure outstanding work is resolved or promoted before a PR is completed.",
+        "Keep `tasks/todo.md` aligned with the structured execution template, and consolidate outstanding work into the configured task system during the PR, then delete the file before merge.",
+    ),
+    (
+        "Manage `tasks/todo.md` during branch work. Triage all unchecked items before creating a PR.",
+        "Manage `tasks/todo.md` during branch work. Consolidate unchecked items into the task system during the PR, then delete the file before merge.",
+    ),
+    (
+        "- **Branch TODO triage**: track branch work in `tasks/todo.md`; before creating a PR, resolve, promote (to the configured task system), or remove every unchecked item.",
+        "- **Branch TODO consolidation**: track branch work in `tasks/todo.md`, one per branch; during the PR, resolve or remove obsolete items, promote still-relevant work to the configured tracker or an approved durable project artifact when no tracker is configured, retain the TODO until recorded, then delete the file before merge.",
+    ),
+    (
+        "**Severity:** <Critical|High|Medium|Low>",
+        "**Severity:** <High|Medium|Low>",
+    ),
+    (
+        "- `tasks/todo.md` may merge into `main` as the record of branch work.",
+        "- `tasks/todo.md` does not merge into the default branch; the PR description and linked issues are the durable record.",
+    ),
+    (
+        "- Items promoted to tracked issues should include the issue URL before the PR is merged.",
+        "- Items promoted to tracked issues must have their issue URLs in the PR description before the PR is merged.",
+    ),
+    (
+        "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR'",
+        "description: 'Branch-local TODO tracking - manage tasks/todo.md and consolidate it during the PR'",
+    ),
+    (
+        "description: Branch-local TODO tracking - manage tasks/todo.md and triage before PR",
+        "description: Branch-local TODO tracking - manage tasks/todo.md and consolidate it during the PR",
+    ),
+)
+
+# Ballast-generated sections that canonical output no longer carries.
+# "signature" is a line of the generated body, so a user-authored section that
+# merely reuses the heading is preserved. "legacy_lines" are stripped and
+# whatever a team added moves into "carry_to"; without "legacy_lines" the
+# whole section is dropped.
+SUPERSEDED_SECTIONS: tuple[dict[str, object], ...] = (
+    {
+        "heading": "## Repository Tool Policy",
+        "signature": "Check `.rulesrc.json` `tools` before adding, installing, or running language tooling.",
+    },
+    {
+        "heading": "## Before Creating a PR",
+        "signature": "When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items",
+        "legacy_lines": (
+            "When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items, unresolved acceptance criteria, missing test evidence, and unfinished outcome notes.",
+            "Do not proceed with the PR until each remaining item has been triaged:",
+            "1. Resolve it now.",
+            "2. Promote it to the configured task system and record the issue link.",
+            "3. Remove it only if it is no longer relevant.",
+        ),
+        "carry_to": "## PR Consolidation and Cleanup",
+    },
+)
+
+
+def replace_superseded_lines(text: str) -> str:
+    replacements = dict(SUPERSEDED_RULE_LINES)
+    return "\n".join(replacements.get(line, line) for line in text.split("\n"))
+
+
+def superseded_remnant(heading: str, text: str) -> tuple[str, str] | None:
+    """Return (team-added remnant, carry target) for a superseded section, else None."""
+    for rule in SUPERSEDED_SECTIONS:
+        if heading != rule["heading"] or str(rule["signature"]) not in text:
+            continue
+        legacy_lines = rule.get("legacy_lines")
+        if not legacy_lines:
+            return "", ""
+        legacy = set(legacy_lines)  # type: ignore[arg-type]
+        kept = [
+            line for line in text.split("\n")[1:] if line.rstrip(" \t") not in legacy
+        ]
+        remnant = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+        return remnant, str(rule.get("carry_to", ""))
+    return None
+
+
 def merge_markdown_bodies(existing: str, canonical: str) -> str:
     if not existing.strip():
         return canonical
+    existing = existing.replace("\r\n", "\n")
 
     existing_intro, existing_sections = parse_markdown_body(existing)
     canonical_intro, canonical_sections = parse_markdown_body(canonical)
     existing_by_heading = {heading: text for heading, text in existing_sections}
     canonical_headings = {heading for heading, _ in canonical_sections}
+
+    # Drop stale Ballast-generated sections instead of preserving them like
+    # user-authored ones, but carry any team additions into the replacement.
+    carried: dict[str, list[str]] = {}
+    trailing: list[str] = []
+    for heading, text in existing_sections:
+        if heading in canonical_headings:
+            continue
+        superseded = superseded_remnant(heading, text)
+        if superseded is None:
+            trailing.append(text)
+            continue
+        remnant, carry_to = superseded
+        if not remnant:
+            continue
+        if carry_to and carry_to in canonical_headings:
+            carried.setdefault(carry_to, []).append(remnant)
+        else:
+            trailing.append(f"{heading}\n\n{remnant}")
 
     parts: list[str] = []
     intro = existing_intro or canonical_intro
@@ -2412,23 +2594,10 @@ def merge_markdown_bodies(existing: str, canonical: str) -> str:
         parts.append(intro)
 
     for heading, text in canonical_sections:
-        parts.append(existing_by_heading.get(heading, text))
+        section_text = existing_by_heading.get(heading, text)
+        parts.append("\n\n".join([section_text, *carried.get(heading, [])]))
 
-    for heading, text in existing_sections:
-        if heading in canonical_headings:
-            continue
-        # The tool policy is Ballast-generated; when canonical output no longer
-        # carries it (it moved to the target manifest), drop the stale copy
-        # instead of preserving it like a user-authored section. Match on the
-        # generated body signature so a user-authored section that merely
-        # reuses the heading is preserved.
-        if heading == "## Repository Tool Policy" and (
-            "Check `.rulesrc.json` `tools` before adding, installing, or running language tooling."
-            in text
-        ):
-            continue
-        parts.append(text)
-
+    parts.extend(trailing)
     return "\n\n".join(parts).rstrip() + "\n"
 
 
@@ -2443,6 +2612,7 @@ def patch_rule_content(existing: str, canonical: str, target: str) -> str:
     # via git autocrlf) still counts as pristine.
     if verify_rule_checksum(normalize_line_endings(existing)):
         return canonical
+    existing = replace_superseded_lines(normalize_line_endings(existing))
 
     if target in {"cursor", "opencode"}:
         existing_frontmatter, existing_body = split_frontmatter_document(existing)

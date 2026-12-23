@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -27,7 +28,8 @@ var userSkillContent string
 
 var userSkillTargets = []string{"claude", "codex"}
 
-var userSkillVersionPattern = regexp.MustCompile(`<!-- ballast-user-skill version=(\S+?):`)
+var userSkillVersionPattern = regexp.MustCompile(`<!-- ballast-user-skill version=([^\s:]+)`)
+var userSkillChecksumPattern = regexp.MustCompile(` checksum=([a-f0-9]{64})`)
 
 // userSkillBaseDir honors each agent's config-dir override so the skill lands
 // where the agent actually reads it.
@@ -37,6 +39,9 @@ func userSkillBaseDir(target string) (string, error) {
 		envVar, dir = "CODEX_HOME", ".codex"
 	}
 	if override := strings.TrimSpace(os.Getenv(envVar)); override != "" {
+		if !filepath.IsAbs(override) {
+			return "", fmt.Errorf("%s must be an absolute path", envVar)
+		}
 		return override, nil
 	}
 	home, err := os.UserHomeDir()
@@ -55,7 +60,40 @@ func userSkillPath(target string) (string, error) {
 }
 
 func renderUserSkill() string {
-	return strings.Replace(userSkillContent, userSkillVersion, normalizeVersion(resolveVersion()), 1)
+	content := strings.ReplaceAll(userSkillContent, "\r\n", "\n")
+	content = strings.Replace(content, userSkillVersion, normalizeVersion(resolveVersion()), 1)
+	line := userSkillMarker + "version=" + normalizeVersion(resolveVersion()) + ": managed by `ballast user-skill`; review local edits before replacement -->"
+	return strings.Replace(content, line, strings.Replace(line, ": managed", fmt.Sprintf(" checksum=%x: managed", sha256.Sum256([]byte(strings.Replace(content, line, "", 1)))), 1), 1)
+}
+
+// A checksum protects a managed skill from accidental overwrite or removal
+// after a user has edited it. Legacy marker-only skills remain readable, but
+// are unverified and require an explicit --force decision to replace/remove.
+func userSkillIntegrity(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	content := string(data)
+	start := strings.Index(content, userSkillMarker)
+	if start < 0 {
+		return "unmanaged", nil
+	}
+	end := strings.Index(content[start:], "\n")
+	if end < 0 {
+		return "unverified", nil
+	}
+	end += start
+	line := content[start:end]
+	match := userSkillChecksumPattern.FindStringSubmatch(line)
+	if match == nil {
+		return "unverified", nil
+	}
+	actual := fmt.Sprintf("%x", sha256.Sum256([]byte(content[:start]+content[end:])))
+	if actual != match[1] {
+		return "drifted", nil
+	}
+	return "verified", nil
 }
 
 // compareUserSkillVersion orders the installed skill against the running
@@ -153,10 +191,23 @@ func runUserSkill(args []string) int {
 			failed = true
 			continue
 		}
+		integrity := "unmanaged"
+		if exists && managed {
+			integrity, err = userSkillIntegrity(path)
+			if err != nil {
+				fmt.Printf("%s: cannot verify %s: %v\n", target, path, err)
+				failed = true
+				continue
+			}
+		}
 
 		switch action {
 		case "status":
-			fmt.Printf("%s: %s (%s)\n", target, userSkillStatus(exists, managed, installedVersion), path)
+			state := userSkillStatus(exists, managed, installedVersion)
+			if managed && integrity != "verified" {
+				state += " (" + integrity + ")"
+			}
+			fmt.Printf("%s: %s (%s)\n", target, state, path)
 		case "remove":
 			if !exists {
 				fmt.Printf("%s: not installed (%s)\n", target, path)
@@ -164,6 +215,11 @@ func runUserSkill(args []string) int {
 			}
 			if !managed {
 				fmt.Printf("%s: skipped %s: not managed by ballast\n", target, path)
+				continue
+			}
+			if integrity != "verified" {
+				fmt.Printf("%s: skipped %s: managed skill is %s; preserve it and resolve manually\n", target, path, integrity)
+				failed = true
 				continue
 			}
 			// Only the marked file is Ballast's. Anything else in the directory
@@ -177,6 +233,11 @@ func runUserSkill(args []string) int {
 			_ = os.Remove(filepath.Dir(path))
 			fmt.Printf("%s: removed %s\n", target, path)
 		case "install":
+			if managed && integrity != "verified" && !force {
+				fmt.Printf("%s: %s is %s; preserved. Review it before using --force to replace\n", target, path, integrity)
+				failed = true
+				continue
+			}
 			if exists && !managed && !force {
 				fmt.Printf("%s: %s exists and is not managed by ballast; rerun with --force to replace it\n", target, path)
 				failed = true

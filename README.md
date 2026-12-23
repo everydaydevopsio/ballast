@@ -50,19 +50,22 @@ brew install --formula everydaydevopsio/ballast/ballast
 
 Use the fully qualified Homebrew name. Another project also publishes a package named `ballast`.
 
-Optionally, give Claude Code and Codex a user-level `ballast` skill so you can say "install ballast in this repo" or "do a ballast health check" in any repository:
+Bootstrap Ballast once for the Claude Code and Codex CLIs installed on this machine:
 
 ```bash
-ballast user-skill install
+ballast setup
+ballast setup --status
 ```
 
-See the [`ballast` user skill guide](docs/skills/ballast-user-skill.md).
+This installs versioned portable SDLC guidance, the `ballast` management skill, and a local stdio MCP server entry in each supported agent's user configuration. It preserves unrelated instructions and MCP entries. Restart the agents, open a software repository, and ask: **"Setup Ballast in my repo."** The agent can inspect and plan through read-only Ballast MCP tools, then apply authorized project changes and audit the result. Installation of the user bootstrap does not change any repository. See the [agent-first setup guide](docs/skills/ballast-user-skill.md) and [portable SDLC rules](docs/user-sdlc-rules.md).
 
-Install all agent rules for Codex in the current repository:
+The CLI remains available for scripts and recovery. For a Go CLI with documentation and tests, this is an example narrow selection after inspecting the repository; use `task-system none` when no tracker is evidenced:
 
 ```bash
 cd /path/to/your/repository
-ballast install --target codex --all
+ballast install --target codex --agent docs,linting,testing \
+  --skill ballast-audit,owasp-security-scan \
+  --task-system none --deployment-model none --yes --patch
 ballast doctor
 ```
 
@@ -73,10 +76,10 @@ ballast install --target claude --agent local-dev,testing
 ballast install --target claude --skill owasp-security-scan
 ```
 
-For a mixed-language monorepo, the wrapper detects every supported profile:
+For a mixed-language monorepo, the wrapper detects every supported profile. Use `--all` only when the user or project policy explicitly wants every rule:
 
 ```bash
-ballast install --target codex --all --yes
+ballast install --target codex --all --task-system none --deployment-model none --yes
 ```
 
 ## Package-specific installation

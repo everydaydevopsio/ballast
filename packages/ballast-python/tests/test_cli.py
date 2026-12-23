@@ -526,6 +526,121 @@ class PatchInstallTests(unittest.TestCase):
         self.assertIn("## Team Notes", merged)
         self.assertIn("Keep this.", merged)
 
+    LEGACY_TODO = (
+        Path(__file__).resolve().parents[3]
+        / "testdata"
+        / "legacy-rules"
+        / "tasks-todo-claude.md"
+    )
+
+    def test_patch_migrates_user_edited_legacy_todo_rule(self) -> None:
+        legacy = self.LEGACY_TODO.read_text(encoding="utf-8")
+        canonical = cli.build_content("tasks", "claude", "python", "todo")
+
+        merged = cli.patch_rule_content(legacy, canonical, "claude")
+
+        for stale in (
+            "## Before Creating a PR",
+            "Do not proceed with the PR until",
+            "Triage all unchecked items before creating a PR",
+            "may merge into `main`",
+            "should include the issue URL",
+            "<Critical|High|Medium|Low>",
+            "resolved or promoted before a PR is completed",
+        ):
+            self.assertNotIn(stale, merged)
+        for kept in (
+            "- `tasks/todo.md` does not merge into the default branch",
+            "- Team bullet: tag the platform channel on promoted items.",
+            "Keep this team section.",
+        ):
+            self.assertIn(kept, merged)
+        carried = merged.index(
+            "Team requirement: link the design review in the PR description."
+        )
+        self.assertGreater(carried, merged.index("## PR Consolidation and Cleanup"))
+        self.assertLess(carried, merged.index("## Important Notes"))
+
+    def test_patch_drops_legacy_checklist_without_team_text(self) -> None:
+        legacy = self.LEGACY_TODO.read_text(encoding="utf-8").replace(
+            "\nTeam requirement: link the design review in the PR description.\n", ""
+        )
+        canonical = cli.build_content("tasks", "claude", "python", "todo")
+
+        merged = cli.patch_rule_content(legacy, canonical, "claude")
+
+        self.assertNotIn("## Before Creating a PR", merged)
+        self.assertNotIn("Team requirement", merged)
+
+    def test_patch_rewrites_legacy_core_invariant(self) -> None:
+        legacy = (
+            "# Ballast Core Rules\n\n## Invariants\n\n"
+            "- **Branch TODO triage**: track branch work in `tasks/todo.md`; before creating a PR, resolve, promote (to the configured task system), or remove every unchecked item.\n"
+            "- Team invariant: keep it.\n"
+        )
+        canonical = cli.build_content("core", "claude", "python")
+
+        merged = cli.patch_rule_content(legacy, canonical, "claude")
+
+        self.assertNotIn("Branch TODO triage", merged)
+        self.assertIn("**Branch TODO consolidation**", merged)
+        self.assertIn(
+            "approved durable project artifact when no tracker is configured", merged
+        )
+        self.assertIn("retain the TODO until recorded", merged)
+        self.assertIn("then delete the file before merge", merged)
+        self.assertIn("- Team invariant: keep it.", merged)
+
+    def test_patch_replaces_legacy_cursor_description_in_any_form(self) -> None:
+        canonical = cli.build_content("tasks", "cursor", "python", "todo")
+        for form, description in (
+            (
+                "single line",
+                "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR'",
+            ),
+            (
+                "folded plain",
+                "description: Branch-local TODO tracking - manage tasks/todo.md and triage\n  before PR",
+            ),
+            (
+                "folded block",
+                "description: >-\n  Branch-local TODO tracking - manage tasks/todo.md and triage before\n  PR",
+            ),
+            (
+                "folded double-quoted",
+                'description: "Branch-local TODO tracking - manage tasks/todo.md and\n  triage before PR"',
+            ),
+            (
+                "single line with comment",
+                "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR' # team note",
+            ),
+            (
+                "plain with comment",
+                "description: Branch-local TODO tracking - manage tasks/todo.md and triage before PR # team note",
+            ),
+            (
+                "folded block with indicator comment",
+                "description: >- # team note\n  Branch-local TODO tracking - manage tasks/todo.md and triage before\n  PR",
+            ),
+            (
+                "single line with apostrophe comment",
+                "description: 'Branch-local TODO tracking - manage tasks/todo.md and triage before PR' # owner's note",
+            ),
+            (
+                "double-quoted with quote in comment",
+                'description: "Branch-local TODO tracking - manage tasks/todo.md and triage before PR" # see "PR" notes',
+            ),
+        ):
+            with self.subTest(form=form):
+                legacy = f"---\n{description}\nalwaysApply: true\n---\n\nTeam body.\n"
+
+                merged = cli.patch_rule_content(legacy, canonical, "cursor")
+
+                flat = " ".join(merged.split())
+                self.assertNotIn("triage before PR", flat)
+                self.assertIn("consolidate it during the PR", flat)
+                self.assertIn("alwaysApply: true", merged)
+
     def test_patch_drops_stale_tool_policy_when_canonical_omits_it(self) -> None:
         existing = (
             "# Rules\n\nIntro.\n\n## Repository Tool Policy\n\n"
@@ -1525,6 +1640,21 @@ class PatchInstallTests(unittest.TestCase):
                 (root / ".cursor" / "rules" / "python-linting.mdc").exists()
             )
 
+    def test_gitignore_symlink_does_not_modify_external_file(self) -> None:
+        if os.name == "nt":
+            self.skipTest("symlink creation needs elevated Windows privileges")
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            tempfile.TemporaryDirectory() as outside_dir,
+        ):
+            root = Path(tmp)
+            outside = Path(outside_dir) / "outside"
+            outside.write_text("mine\n", encoding="utf-8")
+            (root / ".gitignore").symlink_to(outside)
+            with self.assertRaises(ValueError):
+                cli.ensure_gitignore_entry(root, ".ballast/")
+            self.assertEqual(outside.read_text(encoding="utf-8"), "mine\n")
+
     def test_install_supports_publishing_agent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1720,7 +1850,7 @@ class PatchInstallTests(unittest.TestCase):
                 resolved,
                 (
                     ["cursor", "claude"],
-                    ["linting", "git-hooks"],
+                    ["linting", "git-hooks", "sdlc-tools"],
                     ["owasp-security-scan"],
                     "",
                     "",
@@ -2653,6 +2783,76 @@ Canonical content.
         self.assertIn("globs:", merged)
         self.assertIn("  read: false", merged)
         self.assertIn("  write: true", merged)
+
+    def test_patch_replaces_folded_legacy_description_without_losing_team_metadata(
+        self,
+    ) -> None:
+        existing = """---
+description: >- # generated before the policy update
+  Branch-local TODO tracking - manage tasks/todo.md
+  and triage before PR
+owner: team
+---
+
+## Team notes
+
+Keep this section.
+"""
+        canonical = """---
+description: Branch-local TODO tracking - manage tasks/todo.md and consolidate it during the PR
+---
+
+## Team notes
+
+Canonical section.
+"""
+
+        merged = cli.patch_rule_content(existing, canonical, "cursor")
+
+        self.assertIn(
+            "description: Branch-local TODO tracking - manage tasks/todo.md and consolidate it during the PR",
+            merged,
+        )
+        self.assertIn("owner: team", merged)
+        self.assertIn("Keep this section.", merged)
+
+    def test_legacy_description_parser_handles_quoted_content_and_comments(
+        self,
+    ) -> None:
+        self.assertEqual(cli.yaml_scalar_value("malformed"), "")
+        self.assertEqual(
+            cli.yaml_scalar_value("description: 'it''s old' # team's note"), "it's old"
+        )
+        self.assertEqual(
+            cli.yaml_scalar_value('description: "escaped \\"quote\\"" # note'),
+            'escaped "quote"',
+        )
+        self.assertEqual(
+            cli.yaml_scalar_value("description: 'value' trailing"), "'value' trailing"
+        )
+        self.assertEqual(
+            cli.yaml_scalar_value("description: 'unfinished"), "'unfinished"
+        )
+
+    def test_patch_preserves_team_additions_when_replacement_section_is_absent(
+        self,
+    ) -> None:
+        existing = """## Before Creating a PR
+
+When preparing a PR, check `tasks/todo.md` for unchecked execution checklist items, unresolved acceptance criteria, missing test evidence, and unfinished outcome notes.
+Do not proceed with the PR until each remaining item has been triaged:
+1. Resolve it now.
+2. Promote it to the configured task system and record the issue link.
+3. Remove it only if it is no longer relevant.
+
+Keep the team-specific sign-off.
+"""
+        canonical = "## Current rule\n\nUse the current workflow.\n"
+
+        merged = cli.patch_rule_content(existing, canonical, "codex")
+
+        self.assertIn("Keep the team-specific sign-off.", merged)
+        self.assertNotIn("Do not proceed with the PR until", merged)
 
     def test_patch_codex_agents_md_ignores_heading_inside_code_fence(self) -> None:
         existing = """# AGENTS.md

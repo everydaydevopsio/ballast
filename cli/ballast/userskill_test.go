@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -23,6 +24,20 @@ func setUserSkillHomes(t *testing.T) (claudeDir, codexDir string) {
 
 func userSkillFile(base string) string {
 	return filepath.Join(base, "skills", userSkillName, "SKILL.md")
+}
+
+func TestUserSkillCRLFTemplatePassesIntegrityAfterInstall(t *testing.T) {
+	original := userSkillContent
+	userSkillContent = strings.ReplaceAll(original, "\n", "\r\n")
+	t.Cleanup(func() { userSkillContent = original })
+	path := filepath.Join(t.TempDir(), "SKILL.md")
+	if err := os.WriteFile(path, []byte(renderUserSkill()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := userSkillIntegrity(path)
+	if err != nil || state != "verified" {
+		t.Fatalf("CRLF source skill integrity = %q, %v", state, err)
+	}
 }
 
 func TestUserSkillInstallWritesClaudeAndCodexByDefault(t *testing.T) {
@@ -51,6 +66,65 @@ func TestUserSkillInstallWritesClaudeAndCodexByDefault(t *testing.T) {
 		}
 		if !strings.Contains(output, path) {
 			t.Fatalf("expected output to name %s, got %q", path, output)
+		}
+	}
+}
+
+func TestUserSkillCLIFallbackMatchesNarrowMCPContract(t *testing.T) {
+	claudeDir, codexDir := setUserSkillHomes(t)
+	skill := renderUserSkill()
+	start := strings.Index(skill, "### 1b. Install")
+	if start < 0 {
+		t.Fatal("CLI fallback install section missing")
+	}
+	fence := strings.Index(skill[start:], "```bash\n")
+	if fence < 0 {
+		t.Fatal("CLI fallback command missing")
+	}
+	commandStart := start + fence + len("```bash\n")
+	commandEnd := strings.Index(skill[commandStart:], "\n```")
+	if commandEnd < 0 {
+		t.Fatal("CLI fallback command not terminated")
+	}
+	command := strings.ReplaceAll(skill[commandStart:commandStart+commandEnd], "\\\n", "")
+	fields := strings.Fields(command)
+	if len(fields) < 3 || fields[0] != "ballast" || fields[1] != "install" {
+		t.Fatalf("unexpected fallback command: %q", command)
+	}
+	args := fields[2:]
+	agents, allAgents, skills, allSkills := parseInstallSelection(args)
+	if allAgents || allSkills || !slices.Equal(agents, []string{"docs", "linting", "testing"}) || !slices.Equal(skills, []string{"ballast-audit", "owasp-security-scan"}) {
+		t.Fatalf("fallback installs an unreviewed selection: %v %v %v %v", agents, allAgents, skills, allSkills)
+	}
+	if !slices.Equal(findFlagValues(args, "--target", "-t"), []string{"codex"}) || !slices.Equal(findFlagValues(args, "--task-system", ""), []string{"none"}) || !slices.Equal(findFlagValues(args, "--deployment-model", ""), []string{"none"}) || !hasFlag(args, "--yes", "-y") || !hasFlag(args, "--patch", "-p") {
+		t.Fatalf("fallback options differ from MCP safe defaults: %v", args)
+	}
+	for _, old := range []string{"Default `--all`", "otherwise `github` for a GitHub remote", "Default `claude,codex`"} {
+		if strings.Contains(skill, old) {
+			t.Fatalf("obsolete fallback instruction remains: %s", old)
+		}
+	}
+	for _, phrase := range []string{"project-owned `SECURITY.md`", "evidence-backed", "project security controls incomplete", "Do not call an installation fully verified", "Do not write \"passes\" or equivalent for an unrun check"} {
+		if !strings.Contains(skill, phrase) {
+			t.Fatalf("installed skill omits security completion boundary %q", phrase)
+		}
+	}
+	guide, err := os.ReadFile("../../docs/skills/ballast-user-skill.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, phrase := range []string{"taskSystem: none", "`--all` is an explicit opt-in", "inspect, plan, apply, audit", "partial security audit remains an open gap"} {
+		if !strings.Contains(string(guide), phrase) {
+			t.Fatalf("fallback guide is missing %q", phrase)
+		}
+	}
+	if code := run([]string{"user-skill", "install"}); code != 0 {
+		t.Fatalf("install skill: %d", code)
+	}
+	for _, home := range []string{claudeDir, codexDir} {
+		installed, err := os.ReadFile(userSkillFile(home))
+		if err != nil || string(installed) != skill {
+			t.Fatalf("installed fallback differs from canonical source in %s: %v", home, err)
 		}
 	}
 }
@@ -162,6 +236,40 @@ func TestUserSkillReinstallOverwritesManagedSkill(t *testing.T) {
 	data, _ := os.ReadFile(userSkillFile(claudeDir))
 	if !strings.Contains(string(data), "version=10.0.0") {
 		t.Fatal("expected reinstall to refresh the version marker")
+	}
+}
+
+func TestUserSkillPreservesDriftedAndLegacyFiles(t *testing.T) {
+	claudeDir, _ := setUserSkillHomes(t)
+	path := userSkillFile(claudeDir)
+	captureStdout(t, func() { run([]string{"user-skill", "install", "--target", "claude"}) })
+	for _, variant := range []string{"drifted", "legacy"} {
+		original, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content := string(original)
+		if variant == "drifted" {
+			content += "\nCustom instruction.\n"
+		} else {
+			content = userSkillChecksumPattern.ReplaceAllString(content, "")
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if code := run([]string{"user-skill", "install", "--target", "claude"}); code == 0 {
+			t.Fatalf("%s skill should require a decision", variant)
+		}
+		if code := run([]string{"user-skill", "remove", "--target", "claude"}); code == 0 {
+			t.Fatalf("%s skill should be retained", variant)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != content {
+			t.Fatalf("%s skill changed: %v", variant, err)
+		}
+		if code := run([]string{"user-skill", "install", "--target", "claude", "--force"}); code != 0 {
+			t.Fatalf("explicitly replacing %s skill failed", variant)
+		}
 	}
 }
 
